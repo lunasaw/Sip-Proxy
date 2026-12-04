@@ -109,8 +109,7 @@ public abstract class SipRequestProcessorAbstract implements SipRequestProcessor
             }
 
             // 处理业务逻辑
-            messageHandler.setXmlStr(xmlStr);
-            messageHandler.handForEvt(evt);
+            messageHandler.handleWithXml(evt, xmlStr);
             
         } catch (Exception e) {
             log.error("process::evt = {}, e", evt, e);

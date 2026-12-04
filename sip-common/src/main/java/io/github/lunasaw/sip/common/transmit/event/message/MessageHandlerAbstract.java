@@ -6,8 +6,6 @@ import io.github.lunasaw.sip.common.constant.Constant;
 import io.github.lunasaw.sip.common.entity.DeviceSession;
 import io.github.lunasaw.sip.common.transmit.ResponseCmd;
 import io.github.lunasaw.sip.common.utils.XmlUtils;
-import lombok.Getter;
-import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.InitializingBean;
 
@@ -18,11 +16,9 @@ import java.nio.charset.Charset;
 /**
  * @author weidian
  */
-@Getter
-@Setter
 public abstract class MessageHandlerAbstract implements MessageHandler, InitializingBean {
 
-    private String xmlStr;
+    private final ThreadLocal<String> requestXml = new ThreadLocal<>();
 
     public static <T> T parseRequest(RequestEvent event, String charset, Class<T> clazz) {
         SIPRequest sipRequest = (SIPRequest) event.getRequest();
@@ -70,7 +66,26 @@ public abstract class MessageHandlerAbstract implements MessageHandler, Initiali
 
     @Override
     public void setXmlStr(String xmlStr) {
-        this.xmlStr = xmlStr;
+        if (xmlStr == null) {
+            requestXml.remove();
+        } else {
+            requestXml.set(xmlStr);
+        }
+    }
+
+    public String getXmlStr() {
+        return requestXml.get();
+    }
+
+    @Override
+    public void handleWithXml(RequestEvent event, String xml) {
+        String previous = getXmlStr();
+        setXmlStr(xml);
+        try {
+            handForEvt(event);
+        } finally {
+            setXmlStr(previous);
+        }
     }
 
     public DeviceSession getDeviceSession(RequestEvent event) {
@@ -113,6 +128,7 @@ public abstract class MessageHandlerAbstract implements MessageHandler, Initiali
     }
 
     public <T> T parseXml(Class<T> clazz) {
+        String xmlStr = getXmlStr();
         if (StringUtils.isBlank(xmlStr)) {
             return null;
         }
