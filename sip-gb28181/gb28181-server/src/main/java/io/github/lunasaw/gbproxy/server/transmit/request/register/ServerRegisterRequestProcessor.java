@@ -78,19 +78,14 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
             RegisterInfo registerInfo = buildRegisterInfo(request, expires);
             SipTransaction sipTransaction = SipUtils.getSipTransaction(request);
 
-            if (!isRegister) {
-                publisher.publishEvent(ServerLifecycleEvent.offline(this, userId, registerInfo, sipTransaction));
-                return;
-            }
-
-            processRegisterRequest(evt, request, userId, registerInfo, sipTransaction);
+            processRegistration(evt, request, userId, registerInfo, sipTransaction, isRegister);
         } catch (Exception e) {
             log.error("处理REGISTER请求异常：evt = {}", evt, e);
         }
     }
 
-    private void processRegisterRequest(RequestEvent evt, SIPRequest request, String userId,
-                                        RegisterInfo registerInfo, SipTransaction sipTransaction) {
+    private void processRegistration(RequestEvent evt, SIPRequest request, String userId,
+                                     RegisterInfo registerInfo, SipTransaction sipTransaction, boolean isRegister) {
         AuthorizationHeader authHead = (AuthorizationHeader) request.getHeader(AuthorizationHeader.NAME);
         if (authHead == null) {
             sendAuthChallenge(evt, userId);
@@ -105,8 +100,12 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
 
         List<Header> okHeaderList = getRegisterOkHeaderList(request);
         ResponseCmd.response(Response.OK).phrase("OK").requestEvent(evt).headers(okHeaderList).send();
-        publisher.publishEvent(ServerLifecycleEvent.register(this, userId, registerInfo));
-        publisher.publishEvent(ServerLifecycleEvent.online(this, userId, sipTransaction));
+        if (isRegister) {
+            publisher.publishEvent(ServerLifecycleEvent.register(this, userId, registerInfo));
+            publisher.publishEvent(ServerLifecycleEvent.online(this, userId, sipTransaction));
+        } else {
+            publisher.publishEvent(ServerLifecycleEvent.offline(this, userId, registerInfo, sipTransaction));
+        }
     }
 
     private void sendAuthChallenge(RequestEvent evt, String userId) {
