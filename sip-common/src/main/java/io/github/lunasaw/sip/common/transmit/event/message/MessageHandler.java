@@ -71,6 +71,21 @@ public interface MessageHandler extends RequestHandler {
     void handForEvt(RequestEvent event);
 
     /**
+     * Dispatch one event with its decoded body. Legacy implementations which store the body
+     * on the handler instance must serialize the bind/read/clear sequence.
+     */
+    default void handleWithXml(RequestEvent event, String xml) {
+        synchronized (this) {
+            setXmlStr(xml);
+            try {
+                handForEvt(event);
+            } finally {
+                setXmlStr(null);
+            }
+        }
+    }
+
+    /**
      * 处理标签
      *
      * @return
