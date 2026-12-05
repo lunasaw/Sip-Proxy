@@ -245,6 +245,11 @@ public class InviteEntity {
      */
     public static StringBuffer getInviteTalkBody(StreamModeEnum streamModeEnum, String userId,
                                                   String sdpIp, Integer mediaPort, String ssrc) {
+        return getInviteTalkBody(streamModeEnum, userId, sdpIp, mediaPort, ssrc, false);
+    }
+
+    public static StringBuffer getInviteTalkBody(StreamModeEnum streamModeEnum, String userId,
+                                                  String sdpIp, Integer mediaPort, String ssrc, boolean duplex) {
         StringBuffer content = new StringBuffer(200);
         content.append("v=0\r\n");
         content.append("o=").append(userId).append(" 0 0 IN IP4 ").append(sdpIp).append("\r\n");
@@ -259,7 +264,7 @@ public class InviteEntity {
         } else {
             content.append("m=audio ").append(mediaPort).append(" RTP/AVP 8\r\n");
         }
-        content.append("a=sendonly\r\n");
+        content.append(duplex ? "a=sendrecv\r\n" : "a=sendonly\r\n");
         content.append("a=rtpmap:8 PCMA/8000\r\n");
         if (StreamModeEnum.TCP_PASSIVE.equals(streamModeEnum)) {
             content.append("a=setup:passive\r\n");

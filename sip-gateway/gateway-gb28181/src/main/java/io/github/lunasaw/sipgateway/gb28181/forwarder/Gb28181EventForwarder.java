@@ -161,7 +161,13 @@ public class Gb28181EventForwarder
 
     @Override
     public void onInviteOk(String deviceId, String callId) {
-        emit("gb28181.Session.InviteOk", deviceId, callId, Map.of());
+        onInviteOk(deviceId, callId, null);
+    }
+
+    @Override
+    public void onInviteOk(String deviceId, String callId, String talkAnswerSdp) {
+        var payload = talkAnswerSdp == null ? Map.of() : Map.of("talkAnswerSdp", talkAnswerSdp);
+        emit("gb28181.Session.InviteOk", deviceId, callId, payload);
     }
 
     @Override
@@ -176,7 +182,12 @@ public class Gb28181EventForwarder
 
     @Override
     public void onBye(String deviceId) {
-        emit("gb28181.Session.Bye", deviceId, null, Map.of());
+        onBye(deviceId, null);
+    }
+
+    @Override
+    public void onBye(String deviceId, String callId) {
+        emit("gb28181.Session.Bye", deviceId, callId, Map.of());
     }
 
     @Override

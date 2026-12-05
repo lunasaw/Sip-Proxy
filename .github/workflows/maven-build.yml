@@ -13,5 +13,7 @@ jobs:
         uses: actions/setup-java@v1
         with:
           java-version: 17
+      - name: Verify GB28181 Talk answer contract
+        run: mvn -B -pl sip-gateway/gateway-gb28181 -am -Dtest=TalkInviteResponseTest -Dsurefire.failIfNoSpecifiedTests=false test
       - name: Build with Maven
         run: mvn clean package -DskipTests=true -Dmaven.javadoc.skip=true -B -V

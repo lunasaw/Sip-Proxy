@@ -836,12 +836,33 @@ public class ServerCommandSender {
      * GB28181-2022 §9.12.2 语音对讲 INVITE (audio-only, sendonly)
      */
     public String deviceInviteTalk(String deviceId, String sdpIp, Integer mediaPort, StreamModeEnum streamMode) {
+        return deviceInviteTalk(deviceId, null, sdpIp, mediaPort, streamMode);
+    }
+
+    /** Use the registered parent as the signaling transport, while addressing the selected audio channel. */
+    public String deviceInviteTalk(String deviceId, String channelId, String sdpIp, Integer mediaPort, StreamModeEnum streamMode) {
+        return deviceInviteTalk(deviceId, channelId, sdpIp, mediaPort, streamMode, null);
+    }
+
+    public String deviceInviteTalk(String deviceId, String channelId, String sdpIp, Integer mediaPort,
+                                   StreamModeEnum streamMode, String requestedSsrc) {
+        return deviceInviteTalk(deviceId, channelId, sdpIp, mediaPort, streamMode, requestedSsrc, false);
+    }
+
+    public String deviceInviteTalk(String deviceId, String channelId, String sdpIp, Integer mediaPort,
+                                   StreamModeEnum streamMode, String requestedSsrc, boolean duplex) {
+        String target = channelId == null || channelId.isBlank() ? deviceId : channelId;
         ToDevice to = getToDevice(deviceId);
+        to.setUserId(target);
         to.setStreamMode(streamMode.name());
         FromDevice from = deviceSupplier.getServerFromDevice();
-        String ssrc = io.github.lunasaw.gb28181.common.entity.utils.GbUtil.genSsrc(deviceId);
+        String ssrc = requestedSsrc != null ? requestedSsrc
+            : io.github.lunasaw.gb28181.common.entity.utils.GbUtil.genSsrc(target);
+        if (!ssrc.matches("[0-9]{1,10}") || Long.parseLong(ssrc) > 0xffffffffL || Long.parseLong(ssrc) == 0) {
+            throw new IllegalArgumentException("Talk SSRC must be an unsigned nonzero 32-bit integer");
+        }
         String content = io.github.lunasaw.gbproxy.server.entity.InviteEntity
-            .getInviteTalkBody(streamMode, deviceId, sdpIp, mediaPort, ssrc).toString();
+            .getInviteTalkBody(streamMode, target, sdpIp, mediaPort, ssrc, duplex).toString();
         return factory.getStrategy("server", "INVITE")
             .execute(CommandContext.builder()
                 .role("server").commandType("INVITE")
