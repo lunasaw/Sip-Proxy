@@ -161,10 +161,10 @@ public class ServerListenerAdapter {
         for (DeviceSessionListener l : safe(sessionListeners)) {
             switch (e.getType()) {
                 case INVITE_TRYING -> l.onInviteTrying(e.getDeviceId(), e.getCallId());
-                case INVITE_OK -> l.onInviteOk(e.getDeviceId(), e.getCallId());
+                case INVITE_OK -> l.onInviteOk(e.getDeviceId(), e.getCallId(), e.getRawSdp());
                 case INVITE_FAILURE -> l.onInviteFailure(e.getDeviceId(), e.getCallId(), e.getStatusCode());
                 case ACK -> l.onAck(e.getDeviceId(), e.getCallId(), e.getStatusCode());
-                case BYE -> l.onBye(e.getDeviceId());
+                case BYE -> l.onBye(e.getDeviceId(), e.getCallId());
                 case BYE_ERROR -> l.onByeError(e.getDeviceId(), e.getErrorMessage());
                 case SERVER_INVITE -> l.onServerInvite(e.getCallId(), e.getFromUserId(), e.getToUserId(),
                         e.getRawSdp(), e.getSessionDescription(), e.getTransactionContextKey());

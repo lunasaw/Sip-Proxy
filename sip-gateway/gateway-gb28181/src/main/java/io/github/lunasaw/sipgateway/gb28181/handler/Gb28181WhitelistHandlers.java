@@ -206,10 +206,10 @@ public class Gb28181WhitelistHandlers {
     @CommandMapping("gb28181.Invite.Talk")
     public String inviteTalk(GatewayCommand cmd) {
         Map<String, Object> p = cmd.payload();
-        return sender.deviceInviteTalk(cmd.deviceId(),
+        return sender.deviceInviteTalk(cmd.deviceId(), (String) p.get("channelId"),
                 (String) requireField(p, "mediaIp", cmd.type()),
                 ((Number) requireField(p, "mediaPort", cmd.type())).intValue(),
-                streamMode(p));
+                streamMode(p), (String) p.get("ssrc"));
     }
 
     @CommandMapping("gb28181.Invite.Download")
