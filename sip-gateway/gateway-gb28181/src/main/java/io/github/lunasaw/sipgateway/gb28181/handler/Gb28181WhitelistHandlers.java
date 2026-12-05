@@ -209,7 +209,7 @@ public class Gb28181WhitelistHandlers {
         return sender.deviceInviteTalk(cmd.deviceId(), (String) p.get("channelId"),
                 (String) requireField(p, "mediaIp", cmd.type()),
                 ((Number) requireField(p, "mediaPort", cmd.type())).intValue(),
-                streamMode(p), (String) p.get("ssrc"));
+                streamMode(p), (String) p.get("ssrc"), Boolean.TRUE.equals(p.get("duplex")));
     }
 
     @CommandMapping("gb28181.Invite.Download")

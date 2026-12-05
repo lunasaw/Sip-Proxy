@@ -29,5 +29,15 @@ class TalkInviteResponseTest {
         assertEquals(ANSWER, ServerSessionEvent.inviteOk(this, "device", "call-id", ANSWER).getRawSdp());
     }
 
+    @Test void duplexIsNegotiatedWithoutChangingLegacySendOnly() {
+        var udp = io.github.lunasaw.gb28181.common.entity.enums.StreamModeEnum.UDP;
+        var legacy = io.github.lunasaw.gbproxy.server.entity.InviteEntity
+            .getInviteTalkBody(udp, "34020000001320000092", "127.0.0.1", 39001, "12345").toString();
+        var duplex = io.github.lunasaw.gbproxy.server.entity.InviteEntity
+            .getInviteTalkBody(udp, "34020000001320000092", "127.0.0.1", 39001, "12345", true).toString();
+        org.junit.jupiter.api.Assertions.assertTrue(legacy.contains("a=sendonly\r\n"));
+        org.junit.jupiter.api.Assertions.assertTrue(duplex.contains("a=sendrecv\r\n"));
+    }
+
     private static byte[] bytes(String text) { return text.getBytes(UTF_8); }
 }

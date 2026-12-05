@@ -846,6 +846,11 @@ public class ServerCommandSender {
 
     public String deviceInviteTalk(String deviceId, String channelId, String sdpIp, Integer mediaPort,
                                    StreamModeEnum streamMode, String requestedSsrc) {
+        return deviceInviteTalk(deviceId, channelId, sdpIp, mediaPort, streamMode, requestedSsrc, false);
+    }
+
+    public String deviceInviteTalk(String deviceId, String channelId, String sdpIp, Integer mediaPort,
+                                   StreamModeEnum streamMode, String requestedSsrc, boolean duplex) {
         String target = channelId == null || channelId.isBlank() ? deviceId : channelId;
         ToDevice to = getToDevice(deviceId);
         to.setUserId(target);
@@ -857,7 +862,7 @@ public class ServerCommandSender {
             throw new IllegalArgumentException("Talk SSRC must be an unsigned nonzero 32-bit integer");
         }
         String content = io.github.lunasaw.gbproxy.server.entity.InviteEntity
-            .getInviteTalkBody(streamMode, target, sdpIp, mediaPort, ssrc).toString();
+            .getInviteTalkBody(streamMode, target, sdpIp, mediaPort, ssrc, duplex).toString();
         return factory.getStrategy("server", "INVITE")
             .execute(CommandContext.builder()
                 .role("server").commandType("INVITE")
