@@ -59,7 +59,12 @@ public class ServerSessionEvent extends ApplicationEvent {
     }
 
     public static ServerSessionEvent inviteOk(Object source, String deviceId, String callId) {
-        return new ServerSessionEvent(source, SessionType.INVITE_OK, deviceId, callId, 0, null, null, null, null, null, null);
+        return inviteOk(source, deviceId, callId, null);
+    }
+
+    public static ServerSessionEvent inviteOk(Object source, String deviceId, String callId, String talkAnswerSdp) {
+        return new ServerSessionEvent(source, SessionType.INVITE_OK, deviceId, callId, 0, null, null, null,
+                talkAnswerSdp, null, null);
     }
 
     public static ServerSessionEvent inviteFailure(Object source, String deviceId, String callId, int statusCode) {
@@ -71,7 +76,11 @@ public class ServerSessionEvent extends ApplicationEvent {
     }
 
     public static ServerSessionEvent bye(Object source, String deviceId) {
-        return new ServerSessionEvent(source, SessionType.BYE, deviceId, null, 0, null, null, null, null, null, null);
+        return bye(source, deviceId, null);
+    }
+
+    public static ServerSessionEvent bye(Object source, String deviceId, String callId) {
+        return new ServerSessionEvent(source, SessionType.BYE, deviceId, callId, 0, null, null, null, null, null, null);
     }
 
     public static ServerSessionEvent byeError(Object source, String deviceId, String errorMessage) {

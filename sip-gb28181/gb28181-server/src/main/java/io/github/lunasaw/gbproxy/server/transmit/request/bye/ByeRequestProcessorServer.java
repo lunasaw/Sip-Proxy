@@ -39,7 +39,8 @@ public class ByeRequestProcessorServer extends ServerAbstractSipRequestProcessor
         try {
             // RFC 3261 §15.1.2: 收到 BYE 必须回 200 OK，否则对端会按 T1 退避重传
             ResponseCmd.sendResponse(Response.OK, evt);
-            publisher.publishEvent(ServerSessionEvent.bye(this, userId));
+            publisher.publishEvent(ServerSessionEvent.bye(this, userId,
+                request.getCallIdHeader() == null ? null : request.getCallIdHeader().getCallId()));
         } catch (Exception e) {
             log.error("处理BYE请求异常: userId={}", userId, e);
             publisher.publishEvent(ServerSessionEvent.byeError(this, userId, e.getMessage()));

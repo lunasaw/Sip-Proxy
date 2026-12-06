@@ -19,6 +19,11 @@ public interface DeviceSessionListener {
     /** INVITE 200 OK 完成（媒体会话建立）。 */
     default void onInviteOk(String deviceId, String callId) {}
 
+    /** Only audio Talk offers provide an answer body; legacy listeners still receive the event. */
+    default void onInviteOk(String deviceId, String callId, String talkAnswerSdp) {
+        onInviteOk(deviceId, callId);
+    }
+
     /** INVITE 失败（4xx/5xx/6xx）。 */
     default void onInviteFailure(String deviceId, String callId, int statusCode) {}
 
@@ -27,6 +32,11 @@ public interface DeviceSessionListener {
 
     /** BYE 正常结束。 */
     default void onBye(String deviceId) {}
+
+    /** BYE with its exact dialog identifier; preserves the legacy callback. */
+    default void onBye(String deviceId, String callId) {
+        onBye(deviceId);
+    }
 
     /** BYE 异常（对端 4xx/timeout）。 */
     default void onByeError(String deviceId, String errorMessage) {}
