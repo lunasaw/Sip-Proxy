@@ -17,6 +17,7 @@ import javax.sip.ResponseEvent;
 import javax.sip.header.CSeqHeader;
 import javax.sip.message.Request;
 import javax.sip.message.Response;
+import java.nio.charset.StandardCharsets;
 
 /**
  * INVITE响应处理器
@@ -61,7 +62,10 @@ public class InviteResponseProcessor extends ServerAbstractSipResponseProcessor 
                 log.debug("处理INVITE Trying响应：callId = {}", callId);
             } else if (statusCode == Response.OK) {
                 sendAck((ResponseEventExt) evt, callId);
-                publisher.publishEvent(ServerSessionEvent.inviteOk(this, deviceId, callId));
+                var tx = evt.getClientTransaction();
+                byte[] offer = tx == null ? null : tx.getRequest().getRawContent();
+                publisher.publishEvent(ServerSessionEvent.inviteOk(this, deviceId, callId,
+                    selectTalkAnswer(offer, response.getRawContent())));
                 log.info("处理INVITE OK响应：callId = {}", callId);
             } else {
                 publisher.publishEvent(ServerSessionEvent.inviteFailure(this, deviceId, callId, statusCode));
@@ -70,6 +74,14 @@ public class InviteResponseProcessor extends ServerAbstractSipResponseProcessor 
         } catch (Exception e) {
             log.error("处理INVITE响应异常：evt = {}", evt, e);
         }
+    }
+
+    static String selectTalkAnswer(byte[] offer, byte[] answer) {
+        if (offer == null || offer.length > 8192 || answer == null || answer.length == 0 || answer.length > 8192) {
+            return null;
+        }
+        boolean talk = new String(offer, StandardCharsets.UTF_8).lines().anyMatch("s=Talk"::equals);
+        return talk ? new String(answer, StandardCharsets.UTF_8) : null;
     }
 
     /**
