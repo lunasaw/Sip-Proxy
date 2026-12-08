@@ -215,8 +215,8 @@ public class SipMessageTransmitter {
      * 有状态发送：走 ClientTransaction，JAIN-SIP 在 INVITE / SUBSCRIBE 等会自动创建 Dialog。
      * 调用方负责在发送后处理返回的 Dialog（如注册到 {@link DialogRegistry}）。
      *
-     * <p>仅供需要后续 dialog 内消息的方法使用（INVITE / SUBSCRIBE）。REGISTER / MESSAGE /
-     * NOTIFY 等无 dialog 语义的请求继续用 {@link #transmitMessage} 无状态发送，避免 Timer F
+     * <p>用于需要后续 dialog 内消息的方法（INVITE / SUBSCRIBE），也用于初始 REGISTER
+     * 以便挑战处理读取原始 Expires。MESSAGE / NOTIFY 等其他无 dialog 语义的请求继续用 {@link #transmitMessage} 无状态发送，避免 Timer F
      * 重传与现有重试逻辑冲突。
      *
      * @param ip      目标 IP
