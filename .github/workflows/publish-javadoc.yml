@@ -1,18 +1,72 @@
-#name: Deploy Javadoc
-#
-#on:
-#  push:
-#    branches:
-#      - master
-#
-#jobs:
-#  publish:
-#    runs-on: ubuntu-latest
-#    steps:
-#      - name: Deploy JavaDoc 🚀
-#        uses: MathieuSoysal/Javadoc-publisher.yml@v2.4.0
-#        with:
-#          GITHUB_TOKEN: ${{ secrets.SECRET_KEY }}
-#          javadoc-branch: javadoc
-#          java-version: 17
-#          target-folder: docs
+name: SDK Javadoc
+
+# PR 调用方只有读权限。仅主干发布任务提供 Central 已发布的提交和版本，并授予写权限。
+'on':
+  workflow_call:
+    inputs:
+      release_sha:
+        type: string
+        required: false
+      version:
+        type: string
+        required: false
+
+jobs:
+  docs:
+    name: Generate SDK API documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: zulu
+
+      - name: Build and check the public SDK documentation
+        run: |
+          mvn -B -ntp -Pgithub_auth -DskipTests -pl '!sip-test,!sip-test/gb28181-test' \
+            -Dmaven.compiler.release=17 -Ddoclint=none -Dnotimestamp=true \
+            -DdetectJavaApiLink=false -DdetectOfflineLinks=false \
+            -Dencoding=UTF-8 -Ddocencoding=UTF-8 -Dcharset=UTF-8 \
+            org.apache.maven.plugins:maven-javadoc-plugin:3.6.3:aggregate
+          cd target/site/apidocs
+          test -s index.html
+          for pkg in sip.common gb28181.common gbproxy.client gbproxy.server sipgateway.core sipgateway.gb28181; do
+            grep -Fq "io.github.lunasaw.$pkg." element-list
+          done
+          if grep -Fq 'io.github.lunasaw.gbproxy.test' element-list; then
+            echo 'Test module included in public API documentation' >&2
+            exit 1
+          fi
+
+      - name: Check out the documentation branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/checkout@v4
+        with:
+          ref: javadoc
+          path: target/javadoc-site
+
+      - name: Publish the released version to javadoc/docs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test -n "$VERSION"
+          grep -Fq "sip-proxy $VERSION API" target/site/apidocs/index.html
+          rsync -a --delete target/site/apidocs/ target/javadoc-site/docs/
+          cd target/javadoc-site
+          git add --all -- docs
+          if git diff --cached --quiet; then
+            echo "Javadoc for $VERSION is already up to date."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "docs: publish Sip-Proxy $VERSION API from $RELEASE_SHA"
+          git push origin HEAD:javadoc

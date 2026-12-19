@@ -1,12 +1,12 @@
 # SIP Proxy
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.lunasaw/sip-proxy)](https://mvnrepository.com/artifact/io.github.lunasaw/sip-common)
-[![GitHub license](https://img.shields.io/badge/MIT_License-blue.svg)](https://raw.githubusercontent.com/lunasaw/gb28181-proxy/master/LICENSE)
+[![GitHub license](https://img.shields.io/badge/MIT_License-blue.svg)](https://raw.githubusercontent.com/lunasaw/Sip-Proxy/master/LICENSE)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.1-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![Java](https://img.shields.io/badge/Java-17-orange.svg)](https://www.oracle.com/java/technologies/javase/jdk17-archive-downloads.html)
 [![Version](https://img.shields.io/badge/version-1.7.0-blue.svg)](CHANGELOG.md)
 
-[项目文档](https://lunasaw.github.io/gb28181-proxy/) | [问题反馈](https://github.com/lunasaw/gb28181-proxy/issues) | [CHANGELOG](CHANGELOG.md)
+[项目文档](https://lunasaw.github.io/Sip-Proxy/) | [问题反馈](https://github.com/lunasaw/Sip-Proxy/issues) | [CHANGELOG](CHANGELOG.md)
 
 基于 Java 17 + Spring Boot 3.3.1 实现的 **SIP 协议代理框架**，以 Maven 库的形式集成到业务进程中使用。
 
@@ -492,6 +492,13 @@ bash scripts/check-sip-common-purity.sh
 ```
 
 > JaCoCo 强制要求行覆盖率 ≥ 80%。
+
+### SDK 发布
+
+合入 `master` 后，[发布工作流](.github/workflows/maven-publish.yml)先发布到 Maven Central。若当前版本已发布，工作流递增补丁版本并回写 POM。GitHub Packages 和 [Javadoc](.github/workflows/publish-javadoc.yml) 随后分别检出同一个发布提交。如果其中一项失败，在该次运行中只重跑失败任务即可。
+
+- GitHub Packages 使用 `github_auth` 配置和仓库自带的 `GITHUB_TOKEN`。正式版与快照版的目标均为 `https://maven.pkg.github.com/lunasaw/Sip-Proxy`。在仓库根目录执行 `bash scripts/check-github-packages.sh` 可检查 Maven 实际生效的发布地址。
+- [聚合 Javadoc](https://github.com/lunasaw/Sip-Proxy/tree/javadoc/docs) 保存在 `javadoc` 分支的 `docs/` 目录，入口是 `index.html`。PR 只校验发布地址和生成文档，不上传制品或推送文档。
 
 ## 开发规范
 

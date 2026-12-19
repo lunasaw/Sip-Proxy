@@ -1,19 +1,14 @@
 name: Release to Maven Central and GitHub Packages
 
-# master 每次 push 即触发一次发布尝试,拆成两个串行 job:
-#   central   —— 解析版本(已发布则 patch+1)、发布到 Maven 中央仓库、把 bump 后的版本 commit 回 master
-#   github    —— needs central;用 central 解析出的版本对齐工作区,发布到 GitHub Packages 并发布 Javadoc
-#
-# 拆分动机:职责清晰 + 失败隔离。central 的 central-publishing 插件 waitUntil=published 会长时间阻塞,
-# 与 GitHub Packages 发布混在一个 job 里时,日志交织、任一步失败都得整体重跑。拆开后 github job 可单独重跑。
-#
-# 跨 job 约束:GitHub Actions 不同 job 不共享文件系统,且 github job checkout 的是触发时的 SHA
-# (拿不到 central job bump 后 push 的 pom)。因此版本号通过 job output 传递,github job 在本地
-# 用 scripts/apply-release-version.sh 把工作区对齐到该版本,再发布。
+# Central 负责决定版本和回写。Packages 与 Javadoc 分别检出发布提交，可独立重跑。
 'on':
   push:
     branches:
       - master
+
+concurrency:
+  group: sip-proxy-master-release
+  cancel-in-progress: false
 
 jobs:
   central:
@@ -23,7 +18,7 @@ jobs:
       contents: write   # 版本 bump 后需 push 回 master
     outputs:
       version: ${{ steps.ver.outputs.version }}
-      bumped: ${{ steps.ver.outputs.bumped }}
+      release_sha: ${{ steps.release.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,59 +83,51 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -u
+          git add -u -- pom.xml '**/pom.xml'
           git commit -m "chore(release): 版本号自动递增至 ${{ steps.ver.outputs.version }} [skip ci]"
           git push origin HEAD:master
+
+      - name: Record the exact release commit
+        id: release
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   github:
     name: Publish to GitHub Packages
     needs: central
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # Javadoc-publisher 需 push 到 javadoc 分支
-      packages: write   # 发布到 GitHub Packages
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.SECRET_KEY }}
+          ref: ${{ needs.central.outputs.release_sha }}
+          persist-credentials: false
 
-      - name: Set up JDK 17
-        # 发 GitHub Packages 不签名(github_auth profile 无 GPG/source/javadoc 插件),故无需 GPG key
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: '17'
-          distribution: 'zulu'
+          distribution: zulu
+          server-id: github_auth
 
-      - name: Generate Maven settings.xml (github_auth)
+      - name: Check release and snapshot repositories
+        env:
+          RELEASE_SHA: ${{ needs.central.outputs.release_sha }}
+          VERSION: ${{ needs.central.outputs.version }}
         run: |
-          mkdir -p ~/.m2
-          cat > ~/.m2/settings.xml <<'EOF'
-          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
-            <servers>
-              <server>
-                <id>github_auth</id>
-                <username>${env.GITHUB_ACTOR}</username>
-                <password>${env.GITHUB_TOKEN}</password>
-              </server>
-            </servers>
-          </settings>
-          EOF
-
-      - name: Align working tree to released version
-        # 不同 job 不共享文件系统,且本 job checkout 的是触发 SHA(拿不到 central job bump 后的 pom),
-        # 故用 central job 解析出的版本号在本地写回,确保发布的 GA 坐标与中央仓库一致。
-        run: bash scripts/apply-release-version.sh "${{ needs.central.outputs.version }}"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          bash scripts/check-github-packages.sh "${VERSION:?Missing Central release version}"
 
       - name: Publish to GitHub Packages
-        run: mvn -B -DskipTests -P github_auth deploy
+        run: mvn -B -ntp -DskipTests -Pgithub_auth deploy
         env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.SECRET_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Deploy JavaDoc
-        uses: MathieuSoysal/Javadoc-publisher.yml@v2.4.0
-        with:
-          GITHUB_TOKEN: ${{ secrets.SECRET_KEY }}
-          javadoc-branch: javadoc
-          java-version: 17
-          target-folder: docs
+  javadoc:
+    needs: central
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-javadoc.yml
+    with:
+      release_sha: ${{ needs.central.outputs.release_sha }}
+      version: ${{ needs.central.outputs.version }}
