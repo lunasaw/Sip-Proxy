@@ -14,6 +14,7 @@ io.github.lunasaw.gb28181.common.entity.response
 io.github.lunasaw.gb28181.common.entity.sdp
 io.github.lunasaw.gb28181.common.entity.utils
 io.github.lunasaw.gb28181.common.entity.xml
+io.github.lunasaw.gb28181.common.history
 io.github.lunasaw.gb28181.common.sdp
 io.github.lunasaw.gb28181.common.transmit.cmd
 io.github.lunasaw.gbproxy.client
@@ -74,11 +75,6 @@ io.github.lunasaw.gbproxy.server.transmit.response
 io.github.lunasaw.gbproxy.server.transmit.response.ack
 io.github.lunasaw.gbproxy.server.transmit.response.invite
 io.github.lunasaw.gbproxy.server.transmit.response.subscribe
-io.github.lunasaw.gbproxy.test
-io.github.lunasaw.gbproxy.test.config
-io.github.lunasaw.gbproxy.test.gateway
-io.github.lunasaw.gbproxy.test.gateway.dto
-io.github.lunasaw.gbproxy.test.handler
 io.github.lunasaw.sip.common
 io.github.lunasaw.sip.common.cache
 io.github.lunasaw.sip.common.conf
@@ -109,3 +105,15 @@ io.github.lunasaw.sip.common.transmit.response
 io.github.lunasaw.sip.common.transmit.strategy
 io.github.lunasaw.sip.common.transmit.strategy.impl
 io.github.lunasaw.sip.common.utils
+io.github.lunasaw.sipgateway.core.api
+io.github.lunasaw.sipgateway.core.api.envelope
+io.github.lunasaw.sipgateway.core.config
+io.github.lunasaw.sipgateway.core.core
+io.github.lunasaw.sipgateway.core.notifier
+io.github.lunasaw.sipgateway.core.web
+io.github.lunasaw.sipgateway.gb28181.config
+io.github.lunasaw.sipgateway.gb28181.dto
+io.github.lunasaw.sipgateway.gb28181.forwarder
+io.github.lunasaw.sipgateway.gb28181.handler
+io.github.lunasaw.sipgateway.gb28181.store
+io.github.lunasaw.sipgateway.gb28181.web
