@@ -14,7 +14,7 @@
     <packaging>jar</packaging>
     <name>gb28181-server</name>
     <description>轻量级Gb28181服务端框架</description>
-    <url>https://github.com/lunasaw/gb28181-proxy</url>
+    <url>https://github.com/lunasaw/Sip-Proxy</url>
 
     <properties>
         <maven.compiler.source>17</maven.compiler.source>
