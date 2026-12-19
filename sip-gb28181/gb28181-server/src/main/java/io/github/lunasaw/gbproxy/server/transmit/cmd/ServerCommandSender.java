@@ -3,6 +3,8 @@ package io.github.lunasaw.gbproxy.server.transmit.cmd;
 import com.luna.common.check.Assert;
 import com.luna.common.date.DateUtils;
 import com.luna.common.text.RandomStrUtil;
+import io.github.lunasaw.gb28181.common.history.AlarmHistory;
+import io.github.lunasaw.gb28181.common.history.AlarmHistoryXml;
 import io.github.lunasaw.gb28181.common.entity.control.*;
 import io.github.lunasaw.gb28181.common.entity.enums.CmdTypeEnum;
 import io.github.lunasaw.gb28181.common.entity.enums.StreamModeEnum;
@@ -41,6 +43,25 @@ public class ServerCommandSender {
     private final CommandStrategyFactory factory;
     private final ServerDeviceSupplier deviceSupplier;
     private final DeviceSessionCache sessionCache;
+    private final AlarmHistoryRequests history = new AlarmHistoryRequests();
+
+    /**
+     * Explicit opt-in. The SIP destination is the registered device. The query target may be one channel.
+     * The returned stage completes only after receiving every valid response page, never upon SIP 200 alone.
+     */
+    public AlarmHistoryRequests.Ticket deviceAlarmHistoryQuery(String deviceId, AlarmHistory.Query query) {
+        FromDevice from = deviceSupplier.getServerFromDevice();
+        ToDevice to = getToDevice(deviceId);
+        return history.send(deviceId, query, error -> send(CommandContext.builder()
+                .role("server").commandType("MESSAGE").fromDevice(from).toDevice(to)
+                .content(AlarmHistoryXml.write(query)).errorEvent(error).okEvent(ack -> { }).build()));
+    }
+
+    /** Internal bridge for the inbound MESSAGE handler. */
+    public AlarmHistory.Result acceptAlarmHistoryPage(String deviceId, AlarmHistory.Page page) {
+        return history.receive(deviceId, page);
+    }
+
 
     // ==================== 实例方法（新 API） ====================
 

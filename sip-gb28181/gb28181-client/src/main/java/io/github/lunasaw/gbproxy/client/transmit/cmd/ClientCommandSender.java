@@ -2,6 +2,8 @@ package io.github.lunasaw.gbproxy.client.transmit.cmd;
 
 import com.luna.common.check.Assert;
 import com.luna.common.text.RandomStrUtil;
+import io.github.lunasaw.gb28181.common.history.AlarmHistory;
+import io.github.lunasaw.gb28181.common.history.AlarmHistoryXml;
 import io.github.lunasaw.gb28181.common.entity.notify.*;
 import io.github.lunasaw.gb28181.common.entity.response.*;
 import io.github.lunasaw.gb28181.common.entity.enums.CmdTypeEnum;
@@ -35,6 +37,37 @@ public class ClientCommandSender implements ApplicationContextAware {
     private static ClientCommandSender INSTANCE;
     /** 命令策略工厂，根据 role + commandType 选取具体发送策略。 */
     private final CommandStrategyFactory factory;
+
+    /** Each page is a separate MESSAGE transaction. Stop on rejection, timeout or local send failure. */
+    public static void sendAlarmHistory(FromDevice from, ToDevice to, List<AlarmHistory.Page> pages) {
+        if (pages == null || pages.isEmpty()) throw new IllegalArgumentException("Missing AlarmHistory pages");
+        sendHistoryPage(from, to, List.copyOf(pages), 0, System.nanoTime() + 25_000_000_000L);
+    }
+
+    private static void sendHistoryPage(FromDevice from, ToDevice to, List<AlarmHistory.Page> pages, int index, long deadline) {
+        if (index == pages.size()) return;
+        if (System.nanoTime() - deadline >= 0) {
+            log.warn("AlarmHistory response expired before page {}", index + 1);
+            return;
+        }
+        try {
+            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            String callId = INSTANCE.send(CommandContext.builder().role("client").commandType("MESSAGE")
+                    .fromDevice(from).toDevice(to).content(AlarmHistoryXml.write(pages.get(index)))
+                    .errorEvent(error -> {
+                        if (completed.compareAndSet(false, true)) log.warn("AlarmHistory page {} failed", index + 1);
+                    })
+                    .okEvent(ok -> {
+                        if (ok != null && ok.statusCode >= 200 && ok.statusCode < 300 && completed.compareAndSet(false, true)) {
+                            sendHistoryPage(from, to, pages, index + 1, deadline);
+                        }
+                    }).build());
+            if (callId == null || callId.isBlank()) log.warn("AlarmHistory page {} not sent", index + 1);
+        } catch (RuntimeException e) {
+            log.warn("Cannot send AlarmHistory page {}", index + 1);
+        }
+    }
+
 
     /**
      * 构造方法，由 Spring 注入命令策略工厂。

@@ -1,5 +1,6 @@
 package io.github.lunasaw.gbproxy.client.api;
 
+import io.github.lunasaw.gb28181.common.history.AlarmHistory;
 import io.github.lunasaw.gb28181.common.entity.notify.MobilePositionNotify;
 import io.github.lunasaw.gb28181.common.entity.query.CruiseTrackListQuery;
 import io.github.lunasaw.gb28181.common.entity.query.CruiseTrackQuery;
@@ -48,6 +49,17 @@ import io.github.lunasaw.gb28181.common.entity.response.SDCardStatusResponse;
  * @author luna
  */
 public interface QueryListener {
+
+    /**
+     * Optional Sip-Proxy history extension. Check the platform and target (including channel membership)
+     * before returning a local snapshot. Return null to decline (501), an empty list for a known empty
+     * window, or throw SecurityException for denied access and IllegalStateException for unavailable data.
+     * Never manufacture a DeviceAlarmNotify for this query.
+     */
+    default java.util.List<AlarmHistory.Item> onAlarmHistoryQuery(String platformId, AlarmHistory.Query query) {
+        return null;
+    }
+
 
     /**
      * 平台目录查询（cmdType=Catalog）。
