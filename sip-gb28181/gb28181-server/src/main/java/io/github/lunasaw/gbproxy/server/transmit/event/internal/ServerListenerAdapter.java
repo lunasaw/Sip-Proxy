@@ -1,5 +1,6 @@
 package io.github.lunasaw.gbproxy.server.transmit.event.internal;
 
+import io.github.lunasaw.gb28181.common.history.AlarmHistory;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceAlarmNotify;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceKeepLiveNotify;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceOtherUpdateNotify;
@@ -83,6 +84,8 @@ public class ServerListenerAdapter {
                 l.onDeviceStatusResponse(e.getDeviceId(), e.getSn(), status);
             } else if (p instanceof DeviceRecord record) {
                 l.onRecordInfoResponse(e.getDeviceId(), e.getSn(), record);
+            } else if (p instanceof AlarmHistory.Result history) {
+                l.onAlarmHistoryResponse(e.getDeviceId(), history);
             } else if (p instanceof PTZPositionResponse resp) {
                 l.onPtzPositionResponse(e.getDeviceId(), resp);
             } else if (p instanceof SDCardStatusResponse resp) {

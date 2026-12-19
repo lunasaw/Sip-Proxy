@@ -1,5 +1,6 @@
 package io.github.lunasaw.gbproxy.client.eventbus.internal;
 
+import io.github.lunasaw.gb28181.common.history.AlarmHistory;
 import io.github.lunasaw.gb28181.common.entity.control.DeviceConfigControl;
 import io.github.lunasaw.gb28181.common.entity.control.DeviceControlAlarm;
 import io.github.lunasaw.gb28181.common.entity.control.DeviceControlBase;
@@ -116,6 +117,15 @@ public class ClientListenerAdapter {
     private final AtomicBoolean queryListenerMissingWarned = new AtomicBoolean(false);
 
     // ============ Query 分发 ============
+
+    /** This extension requires a synchronous admission decision before the MESSAGE final response. */
+    public List<AlarmHistory.Page> alarmHistory(String platformId, String ownerId, AlarmHistory.Query query) {
+        QueryListener listener = queryListenerProvider.getIfUnique();
+        List<AlarmHistory.Item> rows = listener == null ? null : listener.onAlarmHistoryQuery(platformId, query);
+        if (rows == null) throw new UnsupportedOperationException("AlarmHistory disabled");
+        return query.pages(ownerId, rows);
+    }
+
 
     /**
      * 分发平台查询事件到 {@link QueryListener}。

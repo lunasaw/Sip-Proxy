@@ -1,5 +1,6 @@
 package io.github.lunasaw.gbproxy.server.api;
 
+import io.github.lunasaw.gb28181.common.history.AlarmHistory;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceOtherUpdateNotify;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackListResponse;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackResponse;
@@ -22,6 +23,10 @@ import io.github.lunasaw.gb28181.common.entity.response.SDCardStatusResponse;
  * @author luna
  */
 public interface DeviceResponseListener {
+
+    /** Complete, correlated historical result, including an explicit empty list. Never a live alarm. */
+    default void onAlarmHistoryResponse(String deviceId, AlarmHistory.Result result) {}
+
 
     /** 设备目录应答（cmdType=Catalog）。 */
     default void onCatalogResponse(String deviceId, String sn, DeviceResponse catalog) {}
