@@ -1,10 +1,8 @@
-name: Release to Maven Central and GitHub Packages
+name: CD - Publish Sip-Proxy
 
 # Central 负责决定版本和回写。Packages 与 Javadoc 分别检出发布提交，可独立重跑。
 'on':
-  push:
-    branches:
-      - master
+  workflow_dispatch:
 
 concurrency:
   group: sip-proxy-master-release
@@ -12,6 +10,7 @@ concurrency:
 
 jobs:
   central:
+    if: github.ref == 'refs/heads/master'
     name: Publish to Maven Central
     runs-on: ubuntu-latest
     permissions:

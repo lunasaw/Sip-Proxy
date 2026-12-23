@@ -28,4 +28,15 @@ jobs:
 
   javadoc:
     if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/publish-javadoc.yml
+    name: Generate SDK API documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: zulu
+      - name: Build and check the public SDK documentation
+        run: bash scripts/check-sdk-javadoc.sh

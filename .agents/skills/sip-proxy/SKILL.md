@@ -22,3 +22,7 @@ description: 用于 Sip-Proxy 的 SIP 基础栈、GB28181 国标、网关、会�
 - 开发与独立 QA 分别核候选、协议样例摘要和实际用例。交接给平台和模拟器时附上对应模块、精确版本、触发报文、预期事件及失败回读。区分信令建立、媒体收包和解码。功能回放不做视觉验收。
 
 合入前核对[构建检查](../../../.github/workflows/maven-build.yml)和[发布触发条件](../../../.github/workflows/maven-publish.yml)。未发布的候选不得作为消费者已可下载版本。
+
+## 构建与发布
+
+PR 和 `master` 推送只运行 CI。PR 用 `bash scripts/check-sdk-javadoc.sh` 本地校验文档。核对发布授权、提交、版本与 CI 结果后，从 GitHub Actions 选择 `master`，手动运行 `CD - Publish Sip-Proxy`。Central 决定版本并在需要时回写，GitHub Packages 与 Javadoc 使用同一发布提交。合入不会自动升版或发包。

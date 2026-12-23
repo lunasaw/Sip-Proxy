@@ -495,10 +495,12 @@ bash scripts/check-sip-common-purity.sh
 
 ### SDK 发布
 
-合入 `master` 后，[发布工作流](.github/workflows/maven-publish.yml)先发布到 Maven Central。若当前版本已发布，工作流递增补丁版本并回写 POM。GitHub Packages 和 [Javadoc](.github/workflows/publish-javadoc.yml) 随后分别检出同一个发布提交。如果其中一项失败，在该次运行中只重跑失败任务即可。
+PR 和推送 `master` 时只运行[只读 CI](.github/workflows/maven-build.yml)。合入不会升版、发包或部署 Javadoc。确认发布授权、版本、提交和 CI 结果后，在 GitHub Actions 选择 `master` 手动运行 [CD - Publish Sip-Proxy](.github/workflows/maven-publish.yml)。
+
+发布工作流先发布到 Maven Central。若当前版本已发布，工作流递增补丁版本并回写 POM。GitHub Packages 和 [Javadoc](.github/workflows/publish-javadoc.yml) 随后分别检出同一个发布提交。如果其中一项失败，在该次运行中只重跑失败任务即可。
 
 - GitHub Packages 使用 `github_auth` 配置和仓库自带的 `GITHUB_TOKEN`。正式版与快照版的目标均为 `https://maven.pkg.github.com/lunasaw/Sip-Proxy`。在仓库根目录执行 `bash scripts/check-github-packages.sh` 可检查 Maven 实际生效的发布地址。
-- [聚合 Javadoc](https://github.com/lunasaw/Sip-Proxy/tree/javadoc/docs) 保存在 `javadoc` 分支的 `docs/` 目录，入口是 `index.html`。PR 只校验发布地址和生成文档，不上传制品或推送文档。
+- [聚合 Javadoc](https://github.com/lunasaw/Sip-Proxy/tree/javadoc/docs) 保存在 `javadoc` 分支的 `docs/` 目录，入口是 `index.html`。PR 使用与发布相同的本地脚本生成并校验文档，不上传制品或推送文档。
 
 ## 开发规范
 
