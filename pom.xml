@@ -6,7 +6,7 @@
 
     <groupId>io.github.lunasaw</groupId>
     <artifactId>sip-proxy</artifactId>
-    <version>1.8.8</version>
+    <version>1.8.12</version>
     <packaging>pom</packaging>
     <modules>
         <module>sip-common</module>
@@ -16,7 +16,7 @@
     </modules>
     <name>sip-proxy</name>
     <description>轻量级SIP框架封装</description>
-    <url>https://github.com/lunasaw/gb28181-proxy</url>
+    <url>https://github.com/lunasaw/Sip-Proxy</url>
 
     <properties>
         <maven.compiler.source>17</maven.compiler.source>
@@ -27,8 +27,8 @@
         <app.profiles>${project.name}</app.profiles>
         <sip.version>1.3.0-91</sip.version>
         <dom4j.version>2.1.4</dom4j.version>
-        <sip-proxy-common.version>1.8.8</sip-proxy-common.version>
-        <gb28181-proxy.version>1.8.8</gb28181-proxy.version>
+        <sip-proxy-common.version>1.8.12</sip-proxy-common.version>
+        <gb28181-proxy.version>1.8.12</gb28181-proxy.version>
         <skywalking.version>9.1.0</skywalking.version>
         <guava.version>32.1.3-jre</guava.version>
         <caffeine.version>3.1.8</caffeine.version>
@@ -49,9 +49,9 @@
         </license>
     </licenses>
     <scm>
-        <url>https://github.com/lunasaw/gb28181-proxy</url>
-        <connection>https://github.com/lunasaw/gb28181-proxy</connection>
-        <developerConnection>https://github.com/lunasaw/gb28181-proxy.git</developerConnection>
+        <url>https://github.com/lunasaw/Sip-Proxy</url>
+        <connection>https://github.com/lunasaw/Sip-Proxy</connection>
+        <developerConnection>https://github.com/lunasaw/Sip-Proxy.git</developerConnection>
     </scm>
 
     <dependencyManagement>
@@ -283,13 +283,13 @@
             <distributionManagement>
                 <repository>
                     <id>github_auth</id>
-                    <name>GitHub OWNER Apache Maven Packages</name>
-                    <url>https://maven.pkg.github.com/lunasaw/gb28181-proxy</url>
+                    <name>Sip-Proxy GitHub Packages</name>
+                    <url>https://maven.pkg.github.com/lunasaw/Sip-Proxy</url>
                 </repository>
                 <snapshotRepository>
                     <id>github_auth</id>
-                    <name>GitHub OWNER Apache Maven Packages</name>
-                    <url>https://maven.pkg.github.com/lunasaw/gb28181-proxy</url>
+                    <name>Sip-Proxy GitHub Packages</name>
+                    <url>https://maven.pkg.github.com/lunasaw/Sip-Proxy</url>
                 </snapshotRepository>
             </distributionManagement>
             <!--

@@ -6,15 +6,15 @@
     <parent>
         <groupId>io.github.lunasaw</groupId>
         <artifactId>sip-test</artifactId>
-        <version>1.8.8</version>
+        <version>1.8.12</version>
     </parent>
 
-    <version>1.8.8</version>
+    <version>1.8.12</version>
     <artifactId>gb28181-test</artifactId>
     <packaging>jar</packaging>
     <name>gb28181-test</name>
     <description>GB28181完整功能测试模块 - 包含服务端、客户端及集成测试</description>
-    <url>https://github.com/lunasaw/gb28181-proxy</url>
+    <url>https://github.com/lunasaw/Sip-Proxy</url>
 
     <properties>
         <maven.compiler.source>17</maven.compiler.source>

@@ -1,18 +1,57 @@
-#name: Deploy Javadoc
-#
-#on:
-#  push:
-#    branches:
-#      - master
-#
-#jobs:
-#  publish:
-#    runs-on: ubuntu-latest
-#    steps:
-#      - name: Deploy JavaDoc 🚀
-#        uses: MathieuSoysal/Javadoc-publisher.yml@v2.4.0
-#        with:
-#          GITHUB_TOKEN: ${{ secrets.SECRET_KEY }}
-#          javadoc-branch: javadoc
-#          java-version: 17
-#          target-folder: docs
+name: CD - Publish SDK Javadoc
+
+# 仅从手动发布任务接收 Central 已发布的提交和版本。
+'on':
+  workflow_call:
+    inputs:
+      release_sha:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+jobs:
+  docs:
+    name: Publish SDK API documentation
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: zulu
+
+      - name: Build and check the public SDK documentation
+        run: bash scripts/check-sdk-javadoc.sh
+
+      - name: Check out the documentation branch
+        uses: actions/checkout@v4
+        with:
+          ref: javadoc
+          path: target/javadoc-site
+
+      - name: Publish the released version to javadoc/docs
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test -n "$VERSION"
+          grep -Fq "sip-proxy $VERSION API" target/site/apidocs/index.html
+          rsync -a --delete target/site/apidocs/ target/javadoc-site/docs/
+          cd target/javadoc-site
+          git add --all -- docs
+          if git diff --cached --quiet; then
+            echo "Javadoc for $VERSION is already up to date."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "docs: publish Sip-Proxy $VERSION API from $RELEASE_SHA"
+          git push origin HEAD:javadoc
