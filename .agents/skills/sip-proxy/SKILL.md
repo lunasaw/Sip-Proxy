@@ -7,6 +7,13 @@ description: 用于 Sip-Proxy 的 SIP 基础栈、GB28181 国标、网关、会�
 
 结合[公共协作流程](../contract-collaboration/SKILL.md)，从[协议索引](../../../doc/README.md)和[网关边界](../../../sip-gateway/README.md)确认影响。命令在仓库根执行。
 
+## 新环境依赖与基线
+
+配合 `$voglander-workflow` 的公共预检，在本仓全新环境中按需补齐以下本仓专属依赖：
+
+- **构建与校验**：JDK 17+、Maven 3.9+、Bash；仅涉及 `sip-gateway` HTTP 接口或 JSON Mock 评审时按 `$voglander-workflow` 补齐 `apifox-cli@2.2.12` 与鉴权。
+- **离线基线命令**：分层纯度检查 `bash scripts/check-sip-common-purity.sh`、`bash scripts/check-gateway-core-purity.sh`、`bash scripts/check-business-no-base-parser.sh`；文档校验 `bash scripts/check-sdk-javadoc.sh`；按受影响模块执行 `mvn -B -pl <module> -am test`（内存/替身驱动，不启动外部平台、模拟器或真机）。
+
 ## 先确定契约
 
 - 列明上级或设备端、请求和响应方向、国标年份、传输方式和适用方言。区分 `sip-common` 的通用处理、`sip-gb28181` 的国标语义、`sip-gateway` 的命令与回调。协议行为以对应版本规范、当前实现及去标识样例共同核对。
