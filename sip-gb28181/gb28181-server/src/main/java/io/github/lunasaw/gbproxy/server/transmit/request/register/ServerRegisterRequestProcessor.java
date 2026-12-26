@@ -79,17 +79,43 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
             return null;
         }
         SIPRequest original = (SIPRequest) evt.getRequest();
-        var attempt = ingress.begin(original);
         SIPRequest frozen = (SIPRequest) original.clone();
-        return tx -> process(evt, frozen, attempt);
+        var attempt = ingress.begin(original);
+        return new PreparedRegistration(evt, frozen, attempt);
+    }
+
+    /** Prepared registrations also need cleanup when an executor rejects submission. */
+    private final class PreparedRegistration implements Consumer<ServerTransaction>, AutoCloseable {
+        private final RequestEvent event;
+        private final SIPRequest request;
+        private final GbIngressRegistry.Attempt attempt;
+
+        PreparedRegistration(RequestEvent event, SIPRequest request, GbIngressRegistry.Attempt attempt) {
+            this.event = event;
+            this.request = request;
+            this.attempt = attempt;
+        }
+
+        @Override
+        public void accept(ServerTransaction transaction) {
+            process(event, request, attempt, transaction);
+        }
+
+        @Override
+        public void close() {
+            if (attempt != null) {
+                attempt.finish();
+            }
+        }
     }
 
     @Override
     public void process(RequestEvent evt) {
-        process(evt, (SIPRequest) evt.getRequest(), null);
+        process(evt, (SIPRequest) evt.getRequest(), null, null);
     }
 
-    private void process(RequestEvent evt, SIPRequest request, GbIngressRegistry.Attempt attempt) {
+    private void process(RequestEvent evt, SIPRequest request, GbIngressRegistry.Attempt attempt,
+                         ServerTransaction transaction) {
         try {
             int expires = request.getExpires().getExpires();
             boolean isRegister = expires > 0;
@@ -100,7 +126,7 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
             RegisterInfo registerInfo = buildRegisterInfo(request, expires);
             SipTransaction sipTransaction = SipUtils.getSipTransaction(request);
 
-            processRegistration(evt, request, userId, registerInfo, sipTransaction, isRegister, attempt);
+            processRegistration(evt, request, userId, registerInfo, sipTransaction, isRegister, attempt, transaction);
         } catch (Exception e) {
             log.error("处理REGISTER请求异常, type={}", e.getClass().getSimpleName());
         } finally {
@@ -112,23 +138,31 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
 
     private void processRegistration(RequestEvent evt, SIPRequest request, String userId,
                                      RegisterInfo registerInfo, SipTransaction sipTransaction, boolean isRegister,
-                                     GbIngressRegistry.Attempt attempt) {
+                                     GbIngressRegistry.Attempt attempt, ServerTransaction transaction) {
         AuthorizationHeader authHead = (AuthorizationHeader) request.getHeader(AuthorizationHeader.NAME);
         if (authHead == null) {
-            sendAuthChallenge(evt, userId, attempt);
+            sendAuthChallenge(evt, userId, attempt, transaction);
             return;
         }
 
         RegistrationDecision decision = serverDeviceSupplier.authenticateRegistration(userId, request);
         if (decision == null || decision == RegistrationDecision.DENIED) {
             log.warn("REGISTER鉴权失败");
-            ResponseCmd.sendResponse(Response.FORBIDDEN, "Forbidden", evt);
+            if (attempt != null) {
+                attempt.finish();
+            }
+            ResponseCmd.sendResponse(Response.FORBIDDEN, "Forbidden", evt, transaction);
             return;
         }
 
+        if (attempt != null) {
+            attempt.beforeSuccessResponse();
+        }
         List<Header> okHeaderList = getRegisterOkHeaderList(request);
-        ResponseCmd.response(Response.OK).phrase("OK").requestEvent(evt).headers(okHeaderList).send();
-        var session = attempt == null ? null : attempt.accepted(decision, userId, registerInfo.getExpire());
+        boolean confirmed = ResponseCmd.response(Response.OK).phrase("OK").requestEvent(evt)
+                .serverTransaction(transaction).headers(okHeaderList).sendAndConfirmTransaction();
+        var session = attempt == null ? null : attempt.accepted(
+                confirmed ? decision : RegistrationDecision.UNVERIFIED, userId, registerInfo.getExpire());
         if (isRegister) {
             publisher.publishEvent(ServerLifecycleEvent.register(this, userId, registerInfo, session));
             publisher.publishEvent(ServerLifecycleEvent.online(this, userId, sipTransaction));
@@ -137,7 +171,8 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
         }
     }
 
-    private void sendAuthChallenge(RequestEvent evt, String userId, GbIngressRegistry.Attempt attempt) {
+    private void sendAuthChallenge(RequestEvent evt, String userId, GbIngressRegistry.Attempt attempt,
+                                   ServerTransaction transaction) {
         String nonce = DigestServerAuthenticationHelper.generateNonce();
         try {
             WWWAuthenticateHeader wwwAuthenticateHeader =
@@ -155,7 +190,11 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
             if (attempt != null) {
                 attempt.challenge(nonce);
             }
-            ResponseCmd.response(Response.UNAUTHORIZED).phrase("Unauthorized").requestEvent(evt).headers(headers).send();
+            boolean confirmed = ResponseCmd.response(Response.UNAUTHORIZED).phrase("Unauthorized").requestEvent(evt)
+                    .serverTransaction(transaction).headers(headers).sendAndConfirmTransaction();
+            if (!confirmed && attempt != null) {
+                attempt.cancelChallenge(nonce);
+            }
             publisher.publishEvent(ServerLifecycleEvent.challenge(this, userId));
         } catch (Exception e) {
             if (attempt != null) {

@@ -229,6 +229,19 @@ public abstract class AbstractSipListener implements SipListener {
         return actions;
     }
 
+    /** Discard reservations even if preparation is followed by rejection or an earlier handler fails. */
+    static void releasePrepared(List<Consumer<ServerTransaction>> actions) {
+        for (var action : actions) {
+            if (action instanceof AutoCloseable) {
+                try {
+                    ((AutoCloseable) action).close();
+                } catch (Exception failure) {
+                    log.warn("Unable to release a prepared SIP request, type={}", failure.getClass().getSimpleName());
+                }
+            }
+        }
+    }
+
     protected void processPrepared(RequestEvent requestEvent, List<Consumer<ServerTransaction>> actions) {
         Timer.Sample sample = sipMetrics != null ? sipMetrics.startTimer() : null;
         String method = requestEvent.getRequest().getMethod();
@@ -323,6 +336,7 @@ public abstract class AbstractSipListener implements SipListener {
             // 调用子类异常处理
             handleRequestException(requestEvent, e);
         } finally {
+            releasePrepared(actions);
             // 清理SIP事务上下文，避免内存泄漏
             try {
                 SipTransactionContext.clear();

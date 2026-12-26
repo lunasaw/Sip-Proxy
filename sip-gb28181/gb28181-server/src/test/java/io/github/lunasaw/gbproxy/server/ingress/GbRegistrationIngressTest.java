@@ -24,6 +24,8 @@ import io.github.lunasaw.sip.common.service.RegistrationDecision;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
 import io.github.lunasaw.sip.common.transmit.CustomerSipListener;
 import io.github.lunasaw.sip.common.transmit.DefaultSipListener;
+import io.github.lunasaw.sip.common.transmit.SipSender;
+import io.github.lunasaw.sip.common.transmit.event.request.SipRequestProcessor;
 import io.github.lunasaw.sip.common.transmit.event.request.SipRequestProcessorAbstract;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +36,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.sip.RequestEvent;
 import javax.sip.ServerTransaction;
+import javax.sip.SipException;
 import javax.sip.SipFactory;
+import javax.sip.SipProvider;
 import javax.sip.header.WWWAuthenticateHeader;
 import javax.sip.message.Response;
 import java.io.ByteArrayInputStream;
@@ -51,7 +55,9 @@ import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -360,6 +366,266 @@ class GbRegistrationIngressTest {
         enqueue(authorized(transport, challenge(transport), OWNER, "a", 2, 3600)).run();
         assertThat(replies.get(replies.size() - 1).getStatusCode()).isEqualTo(403);
         assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+    }
+
+    @Test
+    void pendingForeignCredentialsProtectNewFramesAndDoNotRetagThemAfterDenial() throws Exception {
+        var original = register(transport);
+        assertThat(original.bind(id -> "first")).isTrue();
+        var nonce = issue(transport, CHANNEL, "other", 1, 3600);
+        var pending = enqueue(authorized(transport, nonce, CHANNEL, "other", 2, 3600));
+        var queued = enqueue(message(transport, OWNER, "alarm.xml"));
+        var captured = message(transport, OWNER, "alarm.xml");
+        decide(pending, DENIED);
+        queued.run();
+        enqueue(captured).run();
+        assertThat(alarms).hasSize(2).allSatisfy(alarm -> {
+            assertThat(alarm.getReceipt().binding()).isNull();
+            assertThat(alarm.getReceipt().session()).isNull();
+        });
+        assertThat(original.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+    }
+
+    @Test
+    void denialOfOneForeignProofCannotUnblockAnotherProofOfTheSameIdentity() throws Exception {
+        var original = register(transport);
+        assertThat(original.bind(id -> "first")).isTrue();
+        var first = issue(transport, CHANNEL, "one", 1, 3600);
+        var second = issue(transport, CHANNEL, "two", 1, 0);
+        var pending = enqueue(authorized(transport, first, CHANNEL, "one", 2, 3600));
+        var logout = enqueue(authorized(transport, second, CHANNEL, "two", 2, 0));
+        decide(logout, DENIED);
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        decide(pending, DENIED);
+        assertThat(original.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+    }
+
+    @Test
+    void pendingForeignIdentityIsIsolatedToItsOwnPhysicalSocket() throws Exception {
+        var original = register(transport);
+        assertThat(original.bind(id -> "first")).isTrue();
+        var other = connection();
+        var nonce = issue(other, CHANNEL, "other", 1, 3600);
+        var pending = enqueue(authorized(other, nonce, CHANNEL, "other", 2, 3600));
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+        decide(pending, VERIFIED);
+        assertThat(lastRegistration().isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+    }
+
+    @Test
+    void authenticationFailureBeforeApprovalReleasesOnlyItsReservation() throws Exception {
+        var original = register(transport);
+        assertThat(original.bind(id -> "first")).isTrue();
+        var nonce = issue(transport, CHANNEL, "other", 1, 0);
+        var pending = enqueue(authorized(transport, nonce, CHANNEL, "other", 2, 0));
+        when(devices.authenticateRegistration(eq(CHANNEL), any())).thenThrow(new IllegalStateException());
+        int count = replies.size();
+        pending.run();
+        assertThat(replies).hasSize(count);
+        assertThat(original.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+    }
+
+    @Test
+    void rejectedRenewalSubmissionDoesNotLeaveTheActiveSenderPermanentlyBlocked() throws Exception {
+        var original = register(transport);
+        assertThat(original.bind(id -> "first")).isTrue();
+        var rejected = authorized(transport, challenge(transport), OWNER, "a", 2, 0);
+        var stopped = mock(ThreadPoolTaskExecutor.class);
+        doThrow(new RejectedExecutionException()).when(stopped).execute(any(Runnable.class));
+        var other = new DefaultSipListener(stopped, null);
+        try {
+            other.processRequest(rejected);
+        } finally {
+            other.destroy();
+        }
+        assertThat(original.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("first");
+    }
+
+    @Test
+    void earlierProcessorFailureReleasesTheUncalledRegistrationAction() throws Exception {
+        var active = register(transport);
+        assertThat(active.bind(id -> "old")).isTrue();
+        var pending = authorized(transport, challenge(transport), OWNER, "a", 2, 0);
+        int count = replies.size();
+        SipRequestProcessor abort = event -> {
+            throw new IllegalStateException("dispatch aborted");
+        };
+        listener.removeRequestProcessor("REGISTER", registrar);
+        listener.addRequestProcessor("REGISTER", abort);
+        listener.addRequestProcessor("REGISTER", registrar);
+        try {
+            var task = enqueue(pending);
+            assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+            task.run();
+        } finally {
+            listener.removeRequestProcessor("REGISTER", abort);
+        }
+        assertThat(replies.subList(count, replies.size())).extracting(Response::getStatusCode).containsExactly(200);
+        assertThat(active.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("old");
+    }
+
+    @Test
+    void listenerCreatedTransactionConfirmsChallengeAndRegistrationWithoutFallback() throws Exception {
+        var provider = mock(SipProvider.class);
+        when(provider.getNewServerTransaction(any())).thenReturn(tx);
+        var first = authorized(transport, null, OWNER, "a", 1, 3600);
+        try (var fallback = mockStatic(SipSender.class)) {
+            enqueue(new RequestEvent(provider, null, null, first.getRequest())).run();
+            assertThat(replies).extracting(Response::getStatusCode).containsExactly(401);
+            var challenge = (WWWAuthenticateHeader) replies.get(0).getHeader(WWWAuthenticateHeader.NAME);
+            var proof = authorized(transport, challenge.getNonce(), OWNER, "a", 2, 3600);
+            enqueue(new RequestEvent(provider, null, null, proof.getRequest())).run();
+            assertThat(replies).extracting(Response::getStatusCode).containsExactly(401, 200);
+            fallback.verifyNoInteractions();
+        }
+        verify(provider, times(2)).getNewServerTransaction(any());
+        assertThat(lastRegistration().bind(id -> "new")).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("new");
+    }
+
+    @Test
+    void unconfirmedChallengeKeepsLegacyLifecycleWithoutGrantingANewSession() throws Exception {
+        var request = authorized(transport, null, OWNER, "a", 1, 3600);
+        var failed = mock(ServerTransaction.class);
+        doThrow(new SipException("simulated failure")).when(failed).sendResponse(any());
+        try (var fallback = mockStatic(SipSender.class)) {
+            fallback.when(() -> SipSender.transmitRequest(anyString(), any(Response.class)))
+                    .thenAnswer(i -> {
+                        replies.add(i.getArgument(1));
+                        return null;
+                    });
+            enqueue(new RequestEvent(this, failed, null, request.getRequest())).run();
+            fallback.verify(() -> SipSender.transmitRequest(anyString(), any(Response.class)));
+        }
+        assertThat(replies).extracting(Response::getStatusCode).containsExactly(401);
+        var challenge = (WWWAuthenticateHeader) replies.get(0).getHeader(WWWAuthenticateHeader.NAME);
+        assertThat(complete(authorized(transport, challenge.getNonce(), OWNER, "a", 2, 3600))).isNull();
+        assertThat(replies).extracting(Response::getStatusCode).containsExactly(401, 200);
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        assertThat(register(transport).isCurrent()).isTrue();
+    }
+
+    @Test
+    void approvedForeignIdentityRevokesBeforeTheReplyIsHandedOff() throws Exception {
+        duringHandoff(transport, CHANNEL, 3600, UNVERIFIED);
+    }
+
+    @Test
+    void approvedForeignLogoutRevokesBeforeTheReplyIsHandedOff() throws Exception {
+        duringHandoff(transport, CHANNEL, 0, VERIFIED);
+    }
+
+    @Test
+    void approvedSameSenderLogoutImmediatelyRevokesAnAlreadyCapturedAlarm() throws Exception {
+        duringHandoff(transport, OWNER, 0, VERIFIED);
+    }
+
+    @Test
+    void approvedReplacementRevokesItsPredecessorOnAnotherSocketBeforeReturning() throws Exception {
+        duringHandoff(connection(), OWNER, 3600, VERIFIED);
+    }
+
+    private void duringHandoff(TCPMessageChannel source, String sender, int expires, RegistrationDecision decision)
+            throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        var paused = enqueue(message(transport, OWNER, "alarm.xml"));
+        String nonce = issue(source, sender, "other", 3, expires);
+        var proof = authorized(source, nonce, sender, "other", 4, expires);
+        when(devices.authenticateRegistration(eq(sender), any())).thenReturn(decision);
+        var wire = mock(ServerTransaction.class);
+        var sent = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(i -> {
+            Response response = i.getArgument(0);
+            assertThat(response.getStatusCode()).isEqualTo(200);
+            sent.countDown();
+            assertThat(release.await(8, TimeUnit.SECONDS)).isTrue();
+            return null;
+        }).when(wire).sendResponse(any());
+        Runnable worker = enqueue(new RequestEvent(this, wire, null, proof.getRequest()));
+        var task = new FutureTask<>(worker, null);
+        new Thread(task, "test-register-handoff").start();
+        try {
+            assertThat(sent.await(6, TimeUnit.SECONDS)).isTrue();
+            paused.run();
+            assertThat(alarms).hasSize(1);
+            var before = alarms.get(0).getReceipt();
+            assertThat(before.binding()).isEqualTo("old");
+            assertThat(before.session()).isSameAs(old);
+            assertThat(before.session().isCurrent()).isFalse();
+            assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        } finally {
+            release.countDown();
+            task.get(8, TimeUnit.SECONDS);
+        }
+        verify(wire).sendResponse(any());
+        assertThat(old.isCurrent()).isFalse();
+        if (expires == 0) {
+            var offline = lifecycle.get(lifecycle.size() - 1);
+            assertThat(offline.getType()).isEqualTo(LifecycleType.OFFLINE);
+            assertThat(offline.getSession()).isSameAs(sender.equals(OWNER) ? old : null);
+        } else if (sender.equals(OWNER)) {
+            var fresh = lastRegistration();
+            assertThat(fresh.bind(id -> "fresh")).isTrue();
+            assertThat(deliver(source, OWNER, "alarm.xml").binding()).isEqualTo("fresh");
+        } else {
+            assertThat(lastRegistration()).isNull();
+        }
+    }
+
+    @Test
+    void failedTransactionalReplyCannotGrantTrustThroughTheLegacyFallback() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        var proof = authorized(transport, challenge(transport), OWNER, "a", 2, 3600);
+        var failed = mock(ServerTransaction.class);
+        doThrow(new SipException("simulated failure")).when(failed).sendResponse(any());
+        try (var fallback = mockStatic(SipSender.class)) {
+            enqueue(new RequestEvent(this, failed, null, proof.getRequest())).run();
+            fallback.verify(() -> SipSender.transmitRequest(anyString(), any(Response.class)));
+        }
+        assertThat(lastRegistration()).isNull();
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        assertThat(register(transport).isCurrent()).isTrue();
+    }
+
+    @Test
+    void failedLogoutResponseNeverRestoresPredecessorEvenIfBothSendsThrow() throws Exception {
+        failedReply(OWNER, 0);
+        assertThat(register(transport).isCurrent()).isTrue();
+    }
+
+    @Test
+    void uncertainForeignResponseCannotRestoreSharedSocketTrust() throws Exception {
+        failedReply(CHANNEL, 3600);
+        assertNoTrustUntilReconnect();
+    }
+
+    private void failedReply(String sender, int expires) throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String nonce = issue(transport, sender, "other", 3, expires);
+        var request = authorized(transport, nonce, sender, "other", 4, expires);
+        int count = lifecycle.size();
+        var failed = mock(ServerTransaction.class);
+        doThrow(new SipException("simulated failure after write")).when(failed).sendResponse(any());
+        try (var fallback = mockStatic(SipSender.class)) {
+            fallback.when(() -> SipSender.transmitRequest(anyString(), any(Response.class)))
+                    .thenThrow(new IllegalStateException("fallback unavailable"));
+            enqueue(new RequestEvent(this, failed, null, request.getRequest())).run();
+            fallback.verify(() -> SipSender.transmitRequest(anyString(), any(Response.class)));
+        }
+        assertThat(lifecycle).hasSize(count);
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
     }
 
     @Test
