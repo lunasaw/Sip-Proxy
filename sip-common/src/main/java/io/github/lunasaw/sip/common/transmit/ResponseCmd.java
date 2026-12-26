@@ -148,13 +148,21 @@ public class ResponseCmd {
          * 构建并发送响应
          */
         public void send() {
+            sendAndConfirmTransaction();
+        }
+
+        /**
+         * Preserve the legacy stateless fallback. Only a normally completed server
+         * transaction confirms the reply on the original transaction.
+         */
+        public boolean sendAndConfirmTransaction() {
             try {
                 Response response = buildResponse();
                 if (useTransaction) {
-                    sendWithTransaction(response);
-                } else {
-                    sendWithoutTransaction(response);
+                    return sendWithTransaction(response);
                 }
+                sendWithoutTransaction(response);
+                return false;
             } catch (Exception e) {
                 log.error("发送SIP响应失败: statusCode={}, phrase={}", statusCode, phrase, e);
                 throw new RuntimeException("发送SIP响应失败", e);
@@ -219,7 +227,7 @@ public class ResponseCmd {
         /**
          * 使用事务发送响应
          */
-        private void sendWithTransaction(Response response) {
+        private boolean sendWithTransaction(Response response) {
             try {
                 ServerTransaction transaction = getServerTransaction();
                 if (transaction != null) {
@@ -229,6 +237,7 @@ public class ResponseCmd {
                             response.getHeader("Call-ID"),
                             response.getHeader("CSeq"));
                     transaction.sendResponse(response);
+                    return true;
                 } else {
                     // 如果没有事务，降级到无事务模式
                     log.warn("无法获取服务器事务，降级到无事务模式发送响应");
@@ -243,6 +252,7 @@ public class ResponseCmd {
                     throw new RuntimeException("发送SIP响应失败", e);
                 }
             }
+            return false;
         }
 
         /**
