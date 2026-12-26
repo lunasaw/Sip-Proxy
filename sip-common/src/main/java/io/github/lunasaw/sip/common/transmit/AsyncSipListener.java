@@ -49,7 +49,12 @@ public abstract class AsyncSipListener extends AbstractSipListener {
         executor.setQueueCapacity(1000);
         executor.setKeepAliveSeconds(60);
         executor.setThreadNamePrefix("async-sip-");
-        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setRejectedExecutionHandler((task, pool) -> {
+            if (pool.isShutdown()) {
+                throw new java.util.concurrent.RejectedExecutionException("SIP executor stopped");
+            }
+            task.run();
+        });
 
         // 自定义线程工厂
         executor.setThreadFactory(new ThreadFactory() {
@@ -85,6 +90,7 @@ public abstract class AsyncSipListener extends AbstractSipListener {
         String method = requestEvent.getRequest().getMethod();
 
         try {
+            var actions = prepareRequest(requestEvent);
             // 记录方法调用
             if (sipMetrics != null) {
                 sipMetrics.recordMethodCall(method);
@@ -97,8 +103,7 @@ public abstract class AsyncSipListener extends AbstractSipListener {
             messageExecutor.execute(() -> {
                 try {
                     TraceUtils.setTraceId(traceId);
-                    // 调用父类的processRequest方法进行实际处理
-                    super.processRequest(requestEvent);
+                    super.processPrepared(requestEvent, actions);
 
                     if (sipMetrics != null) {
                         sipMetrics.recordMessageProcessed(method, "ASYNC_SUCCESS");

@@ -1,6 +1,7 @@
 package io.github.lunasaw.gbproxy.server.api;
 
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceAlarmNotify;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceKeepLiveNotify;
 import io.github.lunasaw.gb28181.common.entity.notify.MediaStatusNotify;
 import io.github.lunasaw.gb28181.common.entity.notify.MobilePositionNotify;
@@ -20,6 +21,11 @@ public interface DeviceNotifyListener {
 
     /** 设备告警通知（cmdType=Alarm）。 */
     default void onAlarmNotify(String deviceId, DeviceAlarmNotify notify) {}
+
+    /** Alarm with local ingress facts. The legacy method is invoked only by this default adapter. */
+    default void onAlarmNotify(String deviceId, DeviceAlarmNotify notify, GbAlarmReceipt receipt) {
+        onAlarmNotify(deviceId, notify);
+    }
 
     /** 设备心跳通知（cmdType=Keepalive，承载 keepalive 状态）。 */
     default void onKeepalive(String deviceId, DeviceKeepLiveNotify notify) {}

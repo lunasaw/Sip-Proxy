@@ -123,7 +123,11 @@ public class ServerListenerAdapter {
         Object p = e.getPayload();
         for (DeviceNotifyListener l : safe(notifyListeners)) {
             if (p instanceof DeviceAlarmNotify notify) {
-                l.onAlarmNotify(e.getDeviceId(), notify);
+                if (e.getReceipt() == null) {
+                    l.onAlarmNotify(e.getDeviceId(), notify);
+                } else {
+                    l.onAlarmNotify(e.getDeviceId(), notify, e.getReceipt());
+                }
             } else if (p instanceof DeviceKeepLiveNotify notify) {
                 l.onKeepalive(e.getDeviceId(), notify);
             } else if (p instanceof MediaStatusNotify notify) {
@@ -148,10 +152,22 @@ public class ServerListenerAdapter {
     public void on(ServerLifecycleEvent e) {
         for (DeviceLifecycleListener l : safe(lifecycleListeners)) {
             switch (e.getType()) {
-                case REGISTER -> l.onDeviceRegister(e.getDeviceId(), e.getRegisterInfo());
+                case REGISTER -> {
+                    if (e.getSession() == null) {
+                        l.onDeviceRegister(e.getDeviceId(), e.getRegisterInfo());
+                    } else {
+                        l.onDeviceRegister(e.getDeviceId(), e.getRegisterInfo(), e.getSession());
+                    }
+                }
                 case CHALLENGE -> l.onRegisterChallenge(e.getDeviceId());
                 case ONLINE -> l.onDeviceOnline(e.getDeviceId(), e.getSipTransaction());
-                case OFFLINE -> l.onDeviceOffline(e.getDeviceId(), e.getRegisterInfo(), e.getSipTransaction());
+                case OFFLINE -> {
+                    if (e.getSession() == null) {
+                        l.onDeviceOffline(e.getDeviceId(), e.getRegisterInfo(), e.getSipTransaction());
+                    } else {
+                        l.onDeviceOffline(e.getDeviceId(), e.getRegisterInfo(), e.getSipTransaction(), e.getSession());
+                    }
+                }
                 case REMOTE_ADDRESS_CHANGED -> l.onRemoteAddressChanged(e.getDeviceId(), e.getRemoteAddressInfo());
             }
         }

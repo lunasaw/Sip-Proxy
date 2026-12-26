@@ -13,4 +13,12 @@ public interface BusinessNotifier {
      * <p><strong>必须异步</strong>，否则会阻塞 SIP 事件线程导致设备超时重传。
      */
     void notify(GatewayEvent event);
+
+    /**
+     * In-process delivery with a protocol-specific, non-serializable receipt.
+     * Existing implementations still receive exactly one ordinary event.
+     */
+    default void notify(GatewayEvent event, Object context) {
+        notify(event);
+    }
 }

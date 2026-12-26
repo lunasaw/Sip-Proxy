@@ -1,18 +1,20 @@
 package io.github.lunasaw.gbproxy.server.transmit.request.message;
 
-import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
-import org.springframework.beans.factory.annotation.Autowired;
-import javax.sip.RequestEvent;
-import javax.sip.ServerTransaction;
-import javax.sip.message.Request;
-
-import org.springframework.stereotype.Component;
-
+import gov.nist.javax.sip.message.SIPRequest;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
+import io.github.lunasaw.gbproxy.server.ingress.GbIngressRegistry;
 import io.github.lunasaw.sip.common.entity.FromDevice;
+import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
 import io.github.lunasaw.sip.common.transmit.event.message.SipMessageRequestProcessorAbstract;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import javax.sip.RequestEvent;
+import javax.sip.ServerTransaction;
+import java.util.function.Consumer;
 
 /**
  * Server模块MESSAGE请求处理器
@@ -32,6 +34,22 @@ public class ServerMessageRequestProcessor extends SipMessageRequestProcessorAbs
     @Autowired
     private ServerDeviceSupplier serverDeviceSupplier;
 
+    @Autowired
+    private GbIngressRegistry ingress;
+
+    @Override
+    public Consumer<ServerTransaction> prepare(RequestEvent evt) {
+        SIPRequest request = (SIPRequest) evt.getRequest();
+        var capture = ingress == null ? null : ingress.prepareAlarm(request);
+        byte[] bytes = request.getRawContent();
+        if (bytes == null || bytes.length > GbIngressRegistry.MAX_BODY_BYTES) {
+            return null;
+        }
+        byte[] frozen = bytes.clone();
+        GbAlarmReceipt receipt = capture == null ? null : capture.apply(frozen);
+        return tx -> process(evt, tx, frozen, receipt);
+    }
+
     @Override
     public void process(RequestEvent evt) {
         process(evt, null);
@@ -39,6 +57,10 @@ public class ServerMessageRequestProcessor extends SipMessageRequestProcessorAbs
 
     @Override
     public void process(RequestEvent evt, ServerTransaction serverTransaction) {
+        process(evt, serverTransaction, evt.getRequest().getRawContent(), null);
+    }
+
+    private void process(RequestEvent evt, ServerTransaction serverTransaction, byte[] body, GbAlarmReceipt receipt) {
         try {
             if (!serverDeviceSupplier.checkDevice(evt)) {
                 log.warn("MESSAGE请求权限验证失败");
@@ -51,10 +73,10 @@ public class ServerMessageRequestProcessor extends SipMessageRequestProcessorAbs
                 return;
             }
 
-            doMessageHandForEvt(evt, fromDevice, serverTransaction);
+            processMessageRequest(evt, fromDevice, serverTransaction, body, receipt);
 
         } catch (Exception e) {
-            log.error("处理MESSAGE请求异常：evt = {}", evt, e);
+            log.error("处理MESSAGE请求异常, type={}", e.getClass().getSimpleName());
         }
     }
 

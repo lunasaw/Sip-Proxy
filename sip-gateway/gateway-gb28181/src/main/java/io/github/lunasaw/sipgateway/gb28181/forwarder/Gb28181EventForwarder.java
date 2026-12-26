@@ -10,6 +10,8 @@ import io.github.lunasaw.gbproxy.server.api.DeviceLifecycleListener;
 import io.github.lunasaw.gbproxy.server.api.DeviceNotifyListener;
 import io.github.lunasaw.gbproxy.server.api.DeviceResponseListener;
 import io.github.lunasaw.gbproxy.server.api.DeviceSessionListener;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbRegistrationSession;
 import io.github.lunasaw.gbproxy.server.transmit.request.register.RegisterInfo;
 import io.github.lunasaw.sip.common.entity.RemoteAddressInfo;
 import io.github.lunasaw.sip.common.entity.SipTransaction;
@@ -70,6 +72,10 @@ public class Gb28181EventForwarder
     }
 
     private void emit(String type, String deviceId, String correlationId, Object payload) {
+        emit(type, deviceId, correlationId, payload, null);
+    }
+
+    private void emit(String type, String deviceId, String correlationId, Object payload, Object context) {
         Map<String, Object> map;
         if (payload instanceof Map) {
             map = (Map<String, Object>) payload;
@@ -79,11 +85,13 @@ public class Gb28181EventForwarder
             String json = JSON.toJSONString(payload);
             map = JSON.parseObject(json, Map.class);
         }
-        notifier.notify(new GatewayEvent(
-                type, deviceId, correlationId,
-                System.currentTimeMillis(),
-                map,
-                coreProps.getNodeId()));
+        var event = new GatewayEvent(type, deviceId, correlationId,
+                System.currentTimeMillis(), map, coreProps.getNodeId());
+        if (context == null) {
+            notifier.notify(event);
+        } else {
+            notifier.notify(event, context);
+        }
     }
 
     // ========== Lifecycle (5) ==========
@@ -91,6 +99,11 @@ public class Gb28181EventForwarder
     @Override
     public void onDeviceRegister(String deviceId, RegisterInfo info) {
         emit("gb28181.Lifecycle.Register", deviceId, null, info);
+    }
+
+    @Override
+    public void onDeviceRegister(String deviceId, RegisterInfo info, GbRegistrationSession session) {
+        emit("gb28181.Lifecycle.Register", deviceId, null, info, session);
     }
 
     @Override
@@ -105,9 +118,15 @@ public class Gb28181EventForwarder
 
     @Override
     public void onDeviceOffline(String deviceId, RegisterInfo info, SipTransaction transaction) {
+        onDeviceOffline(deviceId, info, transaction, null);
+    }
+
+    @Override
+    public void onDeviceOffline(String deviceId, RegisterInfo info, SipTransaction transaction,
+                                GbRegistrationSession session) {
         emit("gb28181.Lifecycle.Offline", deviceId, null,
                 Map.of("registerInfo", info != null ? info : Map.of(),
-                        "transaction", transaction != null ? transaction : Map.of()));
+                        "transaction", transaction != null ? transaction : Map.of()), session);
     }
 
     @Override
@@ -120,6 +139,11 @@ public class Gb28181EventForwarder
     @Override
     public void onAlarmNotify(String deviceId, DeviceAlarmNotify notify) {
         emit("gb28181.Notify.Alarm", deviceId, null, notify);
+    }
+
+    @Override
+    public void onAlarmNotify(String deviceId, DeviceAlarmNotify notify, GbAlarmReceipt receipt) {
+        emit("gb28181.Notify.Alarm", deviceId, null, notify, receipt);
     }
 
     @Override
