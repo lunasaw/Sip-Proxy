@@ -13,6 +13,7 @@ import com.google.common.collect.Lists;
 import jakarta.annotation.PreDestroy;
 import lombok.Setter;
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.ObjectUtils;
 
@@ -20,6 +21,8 @@ import gov.nist.javax.sip.SipProviderImpl;
 import gov.nist.javax.sip.SipStackImpl;
 import io.github.lunasaw.sip.common.conf.DefaultProperties;
 import io.github.lunasaw.sip.common.conf.msg.StringMsgParserFactory;
+import io.github.lunasaw.sip.common.conf.msg.SipTcpNetworkLayer;
+import io.github.lunasaw.sip.common.conf.msg.TcpInboundStream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -51,6 +54,9 @@ public class SipLayer implements InitializingBean {
 
     @Getter
     private SipListener sipListener;
+
+    @Autowired(required = false)
+    private TcpInboundStream.Observer tcpObserver;
 
 
     public static SipProviderImpl getUdpSipProvider(String ip) {
@@ -200,9 +206,15 @@ public class SipLayer implements InitializingBean {
 
         try {
             Properties properties = DefaultProperties.getProperties("SIP-PROXY", monitorIp, enableLog);
+            if (tcpObserver != null && !properties.containsKey("javax.net.ssl.keyStore")) {
+                properties.putIfAbsent("gov.nist.javax.sip.NETWORK_LAYER", SipTcpNetworkLayer.class.getName());
+            }
             SipFactory sipFactory = SipFactory.getInstance();
             sipFactory.setPathName("gov.nist");
             SipStackImpl sipStack = (SipStackImpl)sipFactory.createSipStack(properties);
+            if (sipStack.getNetworkLayer() instanceof SipTcpNetworkLayer) {
+                ((SipTcpNetworkLayer) sipStack.getNetworkLayer()).setObserver(tcpObserver);
+            }
             sipStack.setMessageParserFactory(new StringMsgParserFactory());
 
             sipStackMap.put(stackKey, sipStack);

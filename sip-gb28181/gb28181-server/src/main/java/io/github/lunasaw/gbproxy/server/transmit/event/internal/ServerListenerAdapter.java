@@ -32,6 +32,11 @@ import io.github.lunasaw.gbproxy.server.transmit.event.ServerLifecycleEvent;
 import io.github.lunasaw.gbproxy.server.transmit.event.ServerNotifyEvent;
 import io.github.lunasaw.gbproxy.server.transmit.event.ServerQueryResponseEvent;
 import io.github.lunasaw.gbproxy.server.transmit.event.ServerSessionEvent;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbRegistrationSession;
+import io.github.lunasaw.gbproxy.server.transmit.request.register.RegisterInfo;
+import io.github.lunasaw.sip.common.entity.SipTransaction;
+import io.github.lunasaw.sip.common.transmit.ListenerMethods;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -123,7 +128,8 @@ public class ServerListenerAdapter {
         Object p = e.getPayload();
         for (DeviceNotifyListener l : safe(notifyListeners)) {
             if (p instanceof DeviceAlarmNotify notify) {
-                if (e.getReceipt() == null) {
+                if (e.getReceipt() == null || !ListenerMethods.overrides(l, "onAlarmNotify",
+                        String.class, DeviceAlarmNotify.class, GbAlarmReceipt.class)) {
                     l.onAlarmNotify(e.getDeviceId(), notify);
                 } else {
                     l.onAlarmNotify(e.getDeviceId(), notify, e.getReceipt());
@@ -153,7 +159,8 @@ public class ServerListenerAdapter {
         for (DeviceLifecycleListener l : safe(lifecycleListeners)) {
             switch (e.getType()) {
                 case REGISTER -> {
-                    if (e.getSession() == null) {
+                    if (e.getSession() == null || !ListenerMethods.overrides(l, "onDeviceRegister",
+                            String.class, RegisterInfo.class, GbRegistrationSession.class)) {
                         l.onDeviceRegister(e.getDeviceId(), e.getRegisterInfo());
                     } else {
                         l.onDeviceRegister(e.getDeviceId(), e.getRegisterInfo(), e.getSession());
@@ -162,7 +169,8 @@ public class ServerListenerAdapter {
                 case CHALLENGE -> l.onRegisterChallenge(e.getDeviceId());
                 case ONLINE -> l.onDeviceOnline(e.getDeviceId(), e.getSipTransaction());
                 case OFFLINE -> {
-                    if (e.getSession() == null) {
+                    if (e.getSession() == null || !ListenerMethods.overrides(l, "onDeviceOffline",
+                            String.class, RegisterInfo.class, SipTransaction.class, GbRegistrationSession.class)) {
                         l.onDeviceOffline(e.getDeviceId(), e.getRegisterInfo(), e.getSipTransaction());
                     } else {
                         l.onDeviceOffline(e.getDeviceId(), e.getRegisterInfo(), e.getSipTransaction(), e.getSession());

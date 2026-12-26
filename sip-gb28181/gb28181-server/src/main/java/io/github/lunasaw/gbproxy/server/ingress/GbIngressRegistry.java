@@ -5,6 +5,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import gov.nist.javax.sip.message.SIPRequest;
 import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
 import io.github.lunasaw.gbproxy.server.api.ingress.GbRegistrationSession;
+import io.github.lunasaw.sip.common.conf.msg.TcpInboundStream;
 import io.github.lunasaw.sip.common.service.RegistrationDecision;
 import io.github.lunasaw.sip.common.utils.SipUtils;
 import jakarta.annotation.PreDestroy;
@@ -16,14 +17,17 @@ import java.net.Socket;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.NavigableSet;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 
 /** Process-local transport proofs. No durable IDs or database calls belong in this registry. */
 @Slf4j
 @Component
-public final class GbIngressRegistry {
+public final class GbIngressRegistry implements TcpInboundStream.Observer {
     /** Upper bound on synchronous body copying and parsing. Larger messages retain legacy processing. */
     public static final int MAX_BODY_BYTES = AlarmFacts.MAX_BODY_BYTES;
     private static final Duration CHALLENGE_TTL = Duration.ofSeconds(60);
@@ -45,16 +49,52 @@ public final class GbIngressRegistry {
         this.clock = clock;
     }
 
-    /** Capture order and consume the one-use challenge on receipt, never on an executor thread. */
-    public Attempt begin(SIPRequest request) {
-        long order = arrival.incrementAndGet();
+    /**
+     * Executed on the socket reader before the RI enqueues any of these bytes.
+     * Reserve the range now, so coalesced frames retain their wire order. The
+     * returned function only indexes an already frozen snapshot.
+     */
+    @Override
+    public IntFunction<?> atRead(Socket source, int byteCount) {
+        long first = arrival.getAndAdd(byteCount) + 1;
         Instant received = clock.instant();
+        String owner = principals.getIfPresent(source);
+        Slot slot = owner == null || owner.isEmpty() ? null : registrations.getIfPresent(owner);
+        Session active = slot == null ? null : slot.ready();
+        if (closed || active == null || active.created >= first || active.channel.identity() != source
+                || received.isBefore(active.received) || !received.isBefore(active.expires)) {
+            return index -> new Evidence(first + index, received, null, null);
+        }
+        Binding binding = active.lookup;
+        Function<String, ?> lookup = binding == null || binding.published() >= first ? null : binding.lookup();
+        return index -> new Evidence(first + index, received, active, lookup);
+    }
+
+    private record Evidence(long order, Instant received, Session session, Function<String, ?> lookup) {}
+
+    private Evidence take(SIPRequest request, TcpIngressConnection channel) {
+        if (channel == null) {
+            return null;
+        }
+        Object stamp = TcpInboundStream.take(request, channel.identity(), this);
+        return stamp instanceof Evidence evidence ? evidence : null;
+    }
+
+    /** Consume the one-use challenge using the ordering of the original wire bytes. */
+    public Attempt begin(SIPRequest request) {
+        var channel = TcpIngressConnection.capture(request);
+        var observed = take(request, channel);
+        if (observed == null) {
+            // A legacy registration may revoke a session, but cannot establish a new trusted one.
+            channel = null;
+        }
+        long order = observed == null ? arrival.incrementAndGet() : observed.order();
+        Instant received = observed == null ? clock.instant() : observed.received();
         String sender = SipUtils.getUserIdFromFromHeader(request);
         var auth = (AuthorizationHeader) request.getHeader(AuthorizationHeader.NAME);
         if (closed || sender == null || sender.isBlank()) {
             return null;
         }
-        var channel = TcpIngressConnection.capture(request);
         String call = SipUtils.getCallId(request);
         long sequence = request.getCSeq().getSeqNumber();
         int expires = request.getExpires().getExpires();
@@ -63,7 +103,7 @@ public final class GbIngressRegistry {
         }
         Slot slot = registrations.get(sender, key -> new Slot());
         Attempt proof = auth.getNonce() == null ? null : challenges.asMap().remove(auth.getNonce());
-        boolean verified = proof != null && channel != null && channel.same(proof.channel)
+        boolean verified = proof != null && proof.issued < order && channel != null && channel.same(proof.channel)
                 && sender.equals(auth.getUsername()) && sender.equals(proof.sender)
                 && call != null && call.equals(proof.call) && sequence > proof.sequence
                 && !received.isBefore(proof.received) && received.isBefore(proof.received.plus(CHALLENGE_TTL));
@@ -73,27 +113,25 @@ public final class GbIngressRegistry {
             }
             if (verified) {
                 slot.newestProof = proof.order;
-                slot.pending = Math.max(slot.pending, order);
+                slot.pending.add(order);
             }
             return new Attempt(received, sender, call, sequence, expires, verified ? channel : null, order, slot);
         }
     }
 
-    /** Freeze the verified generation and its lookup before parsing or dispatching this message. */
+    /** A missing stream proof cannot be reconstructed from listener time or the current session. */
     public Function<byte[], GbAlarmReceipt> prepareAlarm(SIPRequest request) {
-        long order = arrival.incrementAndGet();
-        Instant received = clock.instant();
-        String sender = SipUtils.getUserIdFromFromHeader(request);
-        Slot slot = sender == null ? null : registrations.getIfPresent(sender);
-        Session session = slot == null || slot.pending != 0 ? null : slot.current;
-        // A platform commit can race with this read even when both instants compare equal.
-        Binding snapshot = session == null ? null : session.lookup;
-        if (session == null || session.receivedAt().isAfter(received) || !session.isCurrent()
-                || !session.channel.same(TcpIngressConnection.capture(request))) {
-            return body -> capture(received, null, null, body);
+        var channel = TcpIngressConnection.capture(request);
+        var observed = take(request, channel);
+        if (observed == null) {
+            return body -> null;
         }
-        Function<String, ?> lookup = snapshot == null || snapshot.published() >= order ? null : snapshot.lookup();
-        return body -> capture(received, session, lookup, body);
+        Session session = observed.session();
+        if (session == null || !session.sender.equals(SipUtils.getUserIdFromFromHeader(request))
+                || session.slot.ready() != session || !session.isCurrent() || !session.channel.same(channel)) {
+            return body -> capture(observed.received(), null, null, body);
+        }
+        return body -> capture(observed.received(), session, observed.lookup(), body);
     }
 
     private static GbAlarmReceipt capture(Instant received, Session session, Function<String, ?> lookup, byte[] body) {
@@ -122,6 +160,7 @@ public final class GbIngressRegistry {
         private final int expires;
         private final TcpIngressConnection channel;
         private final long order;
+        private long issued;
         private final Slot slot;
 
         private Attempt(Instant received, String sender, String call, long sequence, int expires,
@@ -138,6 +177,7 @@ public final class GbIngressRegistry {
 
         public void challenge(String nonce) {
             if (!closed && slot == null && channel != null && channel.open()) {
+                issued = arrival.incrementAndGet();
                 challenges.put(nonce, this);
             }
         }
@@ -150,9 +190,7 @@ public final class GbIngressRegistry {
         public void finish() {
             if (slot != null) {
                 synchronized (slot) {
-                    if (slot.pending == order) {
-                        slot.pending = 0;
-                    }
+                    slot.pending.remove(order);
                 }
             }
         }
@@ -163,10 +201,13 @@ public final class GbIngressRegistry {
                 return null;
             }
             synchronized (slot) {
-                if (order < slot.pending || order <= slot.applied || registrations.getIfPresent(sender) != slot) {
+                if (order <= slot.applied || registrations.getIfPresent(sender) != slot) {
                     return null;
                 }
+                // A later denial never undoes a successful logout. Once superseded, older
+                // in-flight requests no longer block the successfully applied generation.
                 slot.applied = order;
+                slot.pending.headSet(order, true).clear();
                 Session previous = slot.current;
                 if (previous != null) {
                     previous.invalidate();
@@ -193,13 +234,18 @@ public final class GbIngressRegistry {
         private volatile Session current;
         private long applied;
         private long newestProof;
-        private volatile long pending;
+        private final NavigableSet<Long> pending = new TreeSet<>();
+
+        synchronized Session ready() {
+            return pending.isEmpty() ? current : null;
+        }
     }
 
     private record Binding(long published, Function<String, ?> lookup) {}
 
     private final class Session implements GbRegistrationSession {
         private final UUID generation = UUID.randomUUID();
+        private final long created = arrival.incrementAndGet();
         private final String sender;
         private final TcpIngressConnection channel;
         private final Instant received;

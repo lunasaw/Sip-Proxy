@@ -1,5 +1,6 @@
 package io.github.lunasaw.sip.common.transmit;
 
+import io.github.lunasaw.sip.common.conf.SipRejectionPolicy;
 import io.github.lunasaw.sip.common.utils.TraceUtils;
 import io.micrometer.core.instrument.Timer;
 import lombok.Getter;
@@ -49,12 +50,7 @@ public abstract class AsyncSipListener extends AbstractSipListener {
         executor.setQueueCapacity(1000);
         executor.setKeepAliveSeconds(60);
         executor.setThreadNamePrefix("async-sip-");
-        executor.setRejectedExecutionHandler((task, pool) -> {
-            if (pool.isShutdown()) {
-                throw new java.util.concurrent.RejectedExecutionException("SIP executor stopped");
-            }
-            task.run();
-        });
+        executor.setRejectedExecutionHandler(new SipRejectionPolicy());
 
         // 自定义线程工厂
         executor.setThreadFactory(new ThreadFactory() {

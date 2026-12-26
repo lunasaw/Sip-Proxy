@@ -1,5 +1,6 @@
 package io.github.lunasaw.sip.common.transmit;
 
+import io.github.lunasaw.sip.common.conf.ThreadPoolTaskConfig;
 import io.github.lunasaw.sip.common.metrics.SipMetrics;
 import io.github.lunasaw.sip.common.transmit.event.request.SipRequestProcessor;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,28 @@ class SipIngressDispatchTest {
             verifyNoMoreInteractions(processor);
         } finally {
             listener.removeRequestProcessor("MESSAGE", processor);
+        }
+    }
+
+    @Test
+    void stoppedSpringExecutorReportsRejectedSubmissionExactlyOnce() {
+        var executor = new ThreadPoolTaskConfig().sipMessageProcessor();
+        var metrics = mock(SipMetrics.class);
+        var listener = new DefaultSipListener(executor, metrics);
+        var processor = mock(SipRequestProcessor.class);
+        when(request.getMethod()).thenReturn("MESSAGE");
+        listener.addRequestProcessor("MESSAGE", processor);
+        executor.shutdown();
+        try {
+            listener.processRequest(event);
+            verify(processor).prepare(event);
+            verifyNoMoreInteractions(processor);
+            verify(metrics).recordError("ASYNC_DISPATCH_ERROR", "MESSAGE");
+            verify(metrics).recordMessageProcessed("MESSAGE", "ASYNC_DISPATCH_ERROR");
+            verify(metrics, never()).recordMessageProcessed("MESSAGE", "ASYNC_SUCCESS");
+        } finally {
+            listener.removeRequestProcessor("MESSAGE", processor);
+            listener.destroy();
         }
     }
 

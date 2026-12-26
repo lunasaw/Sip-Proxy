@@ -15,6 +15,7 @@ import io.github.lunasaw.gbproxy.server.api.ingress.GbRegistrationSession;
 import io.github.lunasaw.gbproxy.server.transmit.request.register.RegisterInfo;
 import io.github.lunasaw.sip.common.entity.RemoteAddressInfo;
 import io.github.lunasaw.sip.common.entity.SipTransaction;
+import io.github.lunasaw.sip.common.transmit.ListenerMethods;
 import io.github.lunasaw.sipgateway.core.api.BusinessNotifier;
 import io.github.lunasaw.sipgateway.core.api.envelope.GatewayEvent;
 import io.github.lunasaw.sipgateway.core.config.GatewayProperties;
@@ -87,7 +88,7 @@ public class Gb28181EventForwarder
         }
         var event = new GatewayEvent(type, deviceId, correlationId,
                 System.currentTimeMillis(), map, coreProps.getNodeId());
-        if (context == null) {
+        if (context == null || !ListenerMethods.overrides(notifier, "notify", GatewayEvent.class, Object.class)) {
             notifier.notify(event);
         } else {
             notifier.notify(event, context);
