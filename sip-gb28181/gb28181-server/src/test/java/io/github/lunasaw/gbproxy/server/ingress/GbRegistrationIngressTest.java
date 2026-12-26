@@ -1,7 +1,9 @@
 package io.github.lunasaw.gbproxy.server.ingress;
 
 import gov.nist.javax.sip.message.SIPRequest;
+import gov.nist.javax.sip.parser.Pipeline;
 import gov.nist.javax.sip.parser.PipelinedMsgParser;
+import gov.nist.javax.sip.stack.SIPTransactionStack;
 import gov.nist.javax.sip.stack.TCPMessageChannel;
 import gov.nist.javax.sip.stack.UDPMessageChannel;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceAlarmNotify;
@@ -13,6 +15,10 @@ import io.github.lunasaw.gbproxy.server.transmit.event.ServerNotifyEvent;
 import io.github.lunasaw.gbproxy.server.transmit.request.message.ServerMessageRequestProcessor;
 import io.github.lunasaw.gbproxy.server.transmit.request.message.notify.AlarmNotifyMessageHandler;
 import io.github.lunasaw.gbproxy.server.transmit.request.register.ServerRegisterRequestProcessor;
+import io.github.lunasaw.sip.common.conf.msg.SipTcpNetworkLayer;
+import io.github.lunasaw.sip.common.conf.msg.StringMsgParserFactory;
+import io.github.lunasaw.sip.common.layer.SipLayer;
+import io.github.lunasaw.sip.common.conf.msg.TcpInboundStream;
 import io.github.lunasaw.sip.common.entity.FromDevice;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
 import io.github.lunasaw.sip.common.transmit.CustomerSipListener;
@@ -21,6 +27,7 @@ import io.github.lunasaw.sip.common.transmit.event.request.SipRequestProcessorAb
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -29,13 +36,23 @@ import javax.sip.ServerTransaction;
 import javax.sip.SipFactory;
 import javax.sip.header.WWWAuthenticateHeader;
 import javax.sip.message.Response;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.github.lunasaw.gbproxy.server.ingress.GbAlarmIngressTest.*;
@@ -180,14 +197,14 @@ class GbRegistrationIngressTest {
         var first = register(transport);
         assertThat(first.bind(id -> "original")).isTrue();
         ReflectionTestUtils.setField(transport, "myParser", null);
-        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        assertThat(deliver(transport, OWNER, "alarm.xml")).isNull();
         var replacement = connection();
         var session = register(replacement);
         assertThat(session.bind(id -> "replacement")).isTrue();
         var socket = (Socket) ReflectionTestUtils.getField(replacement, "mySock");
         when(socket.isClosed()).thenReturn(true);
         assertThat(session.isCurrent()).isFalse();
-        assertThat(deliver(replacement, OWNER, "alarm.xml").binding()).isNull();
+        assertThat(deliver(replacement, OWNER, "alarm.xml")).isNull();
     }
 
     @Test
@@ -195,8 +212,7 @@ class GbRegistrationIngressTest {
         for (Object channel : new Object[] {mock(UDPMessageChannel.class), null, new Object()}) {
             assertThat(register(channel)).isNull();
             var receipt = deliver(channel, OWNER, "alarm.xml");
-            assertThat(receipt.session()).isNull();
-            assertThat(receipt.binding()).isNull();
+            assertThat(receipt).isNull();
         }
         assertThat(alarms).hasSize(3);
         assertThat(replies).extracting(Response::getStatusCode).containsExactly(401, 200, 200, 401, 200, 200, 401, 200, 200);
@@ -286,19 +302,24 @@ class GbRegistrationIngressTest {
     void readingTheMessageBodyCannotDelayReceiptUntilAPendingBind() throws Exception {
         var current = register(transport);
         var event = message(transport, OWNER, "alarm.xml");
-        var request = spy((SIPRequest) event.getRequest());
-        var first = new AtomicInteger();
-        doAnswer(i -> {
-            if (first.getAndIncrement() == 0) {
-                assertThat(current.bind(id -> "late")).isTrue();
-                now = START.plusSeconds(1);
-            }
-            return i.callRealMethod();
-        }).when(request).getRawContent();
-        enqueue(new RequestEvent(this, tx, null, request)).run();
+        assertThat(current.bind(id -> "late")).isTrue();
+        now = START.plusSeconds(1);
+        enqueue(event).run();
         assertThat(alarms.get(0).getReceipt().receivedAt()).isEqualTo(START);
         assertThat(alarms.get(0).getReceipt().binding()).isNull();
         assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("late");
+    }
+
+    @Test
+    void unobservedOrClonedMessageHasNoStreamEvidenceEvenOnTheRightConnection() throws Exception {
+        var current = register(transport);
+        assertThat(current.bind(id -> "old")).isTrue();
+        var event = message(transport, OWNER, "alarm.xml");
+        var replay = (SIPRequest) event.getRequest().clone();
+        replay.setMessageChannel(transport);
+        enqueue(new RequestEvent(this, tx, null, replay)).run();
+        assertThat(alarms).hasSize(1);
+        assertThat(alarms.get(0).getReceipt()).isNull();
     }
 
     @Test
@@ -348,6 +369,54 @@ class GbRegistrationIngressTest {
         assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
         pendingLogout.run();
         assertThat(session.isCurrent()).isFalse();
+    }
+
+    @Test
+    void rejectedLaterProofCannotClearAnEarlierPendingLogout() throws Exception {
+        var registered = register(transport);
+        assertThat(registered.bind(id -> "old")).isTrue();
+        var logout = enqueue(authorized(transport, challenge(transport), OWNER, "a", 2, 0));
+        var next = enqueue(authorized(transport, challenge(transport), OWNER, "a", 2, 3600));
+        when(devices.authenticateRegistration(anyString(), any())).thenReturn(DENIED);
+        next.run();
+        assertThat(replies.get(replies.size() - 1).getStatusCode()).isEqualTo(403);
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        when(devices.authenticateRegistration(anyString(), any())).thenReturn(VERIFIED);
+        logout.run();
+        assertThat(replies.get(replies.size() - 1).getStatusCode()).isEqualTo(200);
+        assertThat(registered.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+    }
+
+    @Test
+    void acceptedLogoutIsPermanentEvenWhenALaterPendingProofIsDenied() throws Exception {
+        var registered = register(transport);
+        assertThat(registered.bind(id -> "old")).isTrue();
+        var logout = enqueue(authorized(transport, challenge(transport), OWNER, "a", 2, 0));
+        var next = enqueue(authorized(transport, challenge(transport), OWNER, "a", 2, 3600));
+        logout.run();
+        assertThat(replies.get(replies.size() - 1).getStatusCode()).isEqualTo(200);
+        assertThat(registered.isCurrent()).isFalse();
+        when(devices.authenticateRegistration(anyString(), any())).thenReturn(DENIED);
+        next.run();
+        assertThat(replies.get(replies.size() - 1).getStatusCode()).isEqualTo(403);
+        assertThat(registered.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+    }
+
+    @Test
+    void lateEarlierLogoutCannotInvalidateAnAlreadyAppliedReRegistration() throws Exception {
+        var registered = register(transport);
+        assertThat(registered.bind(id -> "old")).isTrue();
+        var logout = enqueue(authorized(transport, challenge(transport), OWNER, "a", 2, 0));
+        var fresh = register(transport);
+        assertThat(fresh.bind(id -> "new")).isTrue();
+        assertThat(registered.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("new");
+        logout.run();
+        assertThat(replies.get(replies.size() - 1).getStatusCode()).isEqualTo(200);
+        assertThat(fresh.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("new");
     }
 
     @Test
@@ -420,6 +489,209 @@ class GbRegistrationIngressTest {
         assertThat(alarms.get(0).getReceipt().binding()).isEqualTo(1);
     }
 
+    @Test
+    void springServerInstallsTheObserverBeforeOpeningListeningPoints() throws Exception {
+        var factory = mock(SipFactory.class);
+        var stack = mock(gov.nist.javax.sip.SipStackImpl.class);
+        var network = new SipTcpNetworkLayer();
+        when(stack.getNetworkLayer()).thenReturn(network);
+        when(factory.createSipStack(any())).thenAnswer(invocation -> {
+            Properties properties = invocation.getArgument(0);
+            assertThat(properties.getProperty("gov.nist.javax.sip.NETWORK_LAYER")).isEqualTo(network.getClass().getName());
+            assertThat(properties.getProperty("gov.nist.javax.sip.REENTRANT_LISTENER")).isEqualTo("true");
+            assertThat(properties.getProperty("gov.nist.javax.sip.TCP_POST_PARSING_THREAD_POOL_SIZE", "0")).isEqualTo("0");
+            return stack;
+        });
+        try (var context = new AnnotationConfigApplicationContext(); var sip = mockStatic(SipFactory.class)) {
+            sip.when(SipFactory::getInstance).thenReturn(factory);
+            context.registerBean(GbIngressRegistry.class, () -> registry);
+            context.register(SipLayer.class);
+            context.refresh();
+            var layer = context.getBean(SipLayer.class);
+            Object created = ReflectionTestUtils.invokeMethod(layer, "getOrCreateSipStack", "192.0.2.1", false);
+            assertThat(created).isSameAs(stack);
+            assertThat(ReflectionTestUtils.getField(network, "observer")).isSameAs(registry);
+            verify(stack).setMessageParserFactory(any(StringMsgParserFactory.class));
+            verify(stack, never()).createListeningPoint(anyString(), anyInt(), anyString());
+        }
+    }
+
+    @Test
+    void nativePipelinePauseCannotLendALateBindingOrTimestampToEarlierBytes() throws Exception {
+        try (var wire = new NativePipe()) {
+            var registered = wire.registerAndPause();
+            byte[] alarm = wire.alarm();
+            wire.submit(alarm);
+            assertThat(alarms).isEmpty();
+            now = START.plusSeconds(3);
+            assertThat(registered.bind(id -> "later")).isTrue();
+            wire.release.countDown();
+            wire.awaitFrame();
+            var first = alarms.get(0).getReceipt();
+            assertThat(first.receivedAt()).isEqualTo(START);
+            assertThat(first.binding()).isNull();
+            wire.submit(alarm);
+            wire.awaitFrame();
+            assertThat(alarms).hasSize(2);
+            assertThat(alarms.get(1).getReceipt().receivedAt()).isEqualTo(now);
+            assertThat(alarms.get(1).getReceipt().binding()).isEqualTo("later");
+        }
+    }
+
+    @Test
+    void fragmentedHeadersBodiesKeepalivesAndCoalescedFramesUseTheirFirstByte() throws Exception {
+        try (var wire = new NativePipe()) {
+            var registered = wire.registerAndPause();
+            byte[] alarm = wire.alarm();
+            wire.submit("\r\n\r\n".getBytes(UTF_8), Arrays.copyOfRange(alarm, 0, 5));
+            now = START.plusSeconds(3);
+            assertThat(registered.bind(id -> "later")).isTrue();
+            wire.submit(Arrays.copyOfRange(alarm, 5, alarm.length), alarm, Arrays.copyOf(alarm, alarm.length - 9));
+            now = START.plusSeconds(4);
+            wire.submit(Arrays.copyOfRange(alarm, alarm.length - 9, alarm.length), alarm);
+            wire.release.countDown();
+            for (int i = 0; i < 4; i++) {
+                wire.awaitFrame();
+            }
+            assertThat(alarms).extracting(e -> e.getReceipt().receivedAt())
+                    .containsExactly(START, START.plusSeconds(3), START.plusSeconds(3), now);
+            assertThat(alarms).extracting(e -> e.getReceipt().binding())
+                    .containsExactly(null, "later", "later", "later");
+        }
+    }
+
+    @Test
+    void staleConnectionBytesAreNeverReboundToAnotherRegistration() throws Exception {
+        try (var wire = new NativePipe()) {
+            var prior = wire.registerAndPause();
+            assertThat(prior.bind(id -> "original")).isTrue();
+            wire.submit(wire.alarm());
+            now = START.plusSeconds(3);
+            var other = connection();
+            var replacement = register(other);
+            assertThat(replacement.bind(id -> "replacement")).isTrue();
+            wire.release.countDown();
+            wire.awaitFrame();
+            assertThat(prior.isCurrent()).isFalse();
+            assertThat(alarms).hasSize(1);
+            assertThat(alarms.get(0).getReceipt().receivedAt()).isEqualTo(START);
+            assertThat(alarms.get(0).getReceipt().binding()).isNull();
+            assertThat(deliver(other, OWNER, "alarm.xml").binding()).isEqualTo("replacement");
+        }
+    }
+
+    @Test
+    void directPipelineWritesHaveNoProofButStillOneOriginalAlarm() throws Exception {
+        try (var wire = new NativePipe()) {
+            var session = wire.registerAndPause();
+            assertThat(session.bind(id -> "current")).isTrue();
+            wire.pipe.write(wire.alarm());
+            wire.release.countDown();
+            wire.awaitFrame();
+            assertThat(alarms).hasSize(1);
+            assertThat(alarms.get(0).getReceipt()).isNull();
+        }
+    }
+
+    /** RI parser and SDK listener run normally. Only input bytes, transport and authentication are controlled. */
+    private final class NativePipe implements AutoCloseable {
+        private final InputStream raw = mock(InputStream.class);
+        private final TcpInboundStream stream;
+        private final Pipeline pipe;
+        private final PipelinedMsgParser parser;
+        private final Thread parserThread;
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final BlockingQueue<Object> completions = new LinkedBlockingQueue<>();
+        private final AtomicBoolean pause = new AtomicBoolean();
+
+        NativePipe() throws Exception {
+            var stack = mock(SIPTransactionStack.class);
+            when(stack.getMessageParserFactory()).thenReturn(new StringMsgParserFactory());
+            var socket = (Socket) ReflectionTestUtils.getField(transport, "mySock");
+            stream = new TcpInboundStream(raw, socket, registry);
+            pipe = new Pipeline(stream, -1, null);
+            parser = new PipelinedMsgParser(stack, transport, pipe, 8192);
+            ReflectionTestUtils.setField(transport, "myClientInputStream", stream);
+            ReflectionTestUtils.setField(transport, "myParser", parser);
+            parserThread = (Thread) ReflectionTestUtils.getField(parser, "mythread");
+            doAnswer(i -> {
+                try {
+                    SIPRequest actual = i.getArgument(0);
+                    actual.setLocalAddress(InetAddress.getByName("192.0.2.1"));
+                    actual.setPeerPacketSourceAddress(InetAddress.getByName("192.0.2.2"));
+                    actual.setPeerPacketSourcePort(5060);
+                    actual.setMessageChannel(transport);
+                    enqueue(new RequestEvent(this, tx, null, actual)).run();
+                    boolean hold = pause.getAndSet(false);
+                    completions.add(true);
+                    if (hold && !release.await(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("parser gate timed out");
+                    }
+                } catch (Throwable failure) {
+                    completions.add(failure);
+                }
+                return null;
+            }).when(transport).processMessage(any());
+            parser.processInput();
+        }
+
+        GbRegistrationSession registerAndPause() throws Exception {
+            submit(encode(authorized(null, null, OWNER, "a", 1, 3600)));
+            awaitFrame();
+            assertThat(replies.get(0).getStatusCode()).isEqualTo(401);
+            var challenge = (WWWAuthenticateHeader) replies.get(0).getHeader(WWWAuthenticateHeader.NAME);
+            pause.set(true);
+            submit(encode(authorized(null, challenge.getNonce(), OWNER, "a", 2, 3600)));
+            awaitFrame();
+            assertThat(replies.get(1).getStatusCode()).isEqualTo(200);
+            var created = lastRegistration();
+            assertThat(created).isNotNull();
+            return created;
+        }
+
+        private byte[] encode(RequestEvent event) {
+            return ((SIPRequest) event.getRequest()).encodeAsBytes("TCP");
+        }
+
+        byte[] alarm() throws Exception {
+            return encode(message(null, OWNER, "alarm.xml"));
+        }
+
+        void submit(byte[]... parts) throws Exception {
+            var merged = new ByteArrayOutputStream();
+            for (byte[] part : parts) {
+                merged.write(part);
+            }
+            byte[] data = merged.toByteArray();
+            assertThat(data.length).isLessThanOrEqualTo(4096);
+            doAnswer(i -> {
+                System.arraycopy(data, 0, i.getArgument(0), 0, data.length);
+                return data.length;
+            }).when(raw).read(any(byte[].class), eq(0), eq(4096));
+            byte[] buffer = new byte[4096];
+            int count = stream.read(buffer, 0, buffer.length);
+            assertThat(count).isEqualTo(data.length);
+            pipe.write(buffer, 0, count);
+        }
+
+        void awaitFrame() throws Exception {
+            Object result = completions.poll(5, TimeUnit.SECONDS);
+            if (result instanceof Throwable failure) {
+                throw new AssertionError(failure);
+            }
+            assertThat(result).as("RI frame reached the SDK listener").isEqualTo(true);
+        }
+
+        @Override
+        public void close() throws Exception {
+            release.countDown();
+            parser.close();
+            pipe.close();
+            parserThread.join(5000);
+            assertThat(parserThread.isAlive()).isFalse();
+        }
+    }
+
     private static TCPMessageChannel connection() {
         var channel = mock(TCPMessageChannel.class);
         var parser = mock(PipelinedMsgParser.class);
@@ -481,12 +753,27 @@ class GbRegistrationIngressTest {
                                  String method, String headers, String body) throws Exception {
         String via = transport instanceof UDPMessageChannel ? "UDP" : "TCP";
         String to = "REGISTER".equals(method) ? sender : SERVER;
-        var request = (SIPRequest) SipFactory.getInstance().createMessageFactory().createRequest(
-                method + " sip:" + SERVER + "@192.0.2.1:5060 SIP/2.0\r\n"
+        String wire = method + " sip:" + SERVER + "@192.0.2.1:5060 SIP/2.0\r\n"
                 + "Via: SIP/2.0/" + via + " 192.0.2.2:5060;branch=z9hG4bK-event-" + ++branch + "\r\n"
                 + "From: <sip:" + sender + "@192.0.2.2>;tag=a\r\nTo: <sip:" + to + "@192.0.2.1>\r\n"
                 + "Call-ID: " + call + "@192.0.2.2\r\nCSeq: " + seq + " " + method + "\r\n"
-                + "Max-Forwards: 70\r\n" + headers + "Content-Length: " + body.getBytes(UTF_8).length + "\r\n\r\n" + body);
+                + "Max-Forwards: 70\r\n" + headers + "Content-Length: " + body.getBytes(UTF_8).length + "\r\n\r\n" + body;
+        SIPRequest request;
+        if (transport instanceof TCPMessageChannel channel) {
+            var raw = wire.getBytes(UTF_8);
+            var owner = (Socket) ReflectionTestUtils.getField(channel, "mySock");
+            var stream = new TcpInboundStream(new ByteArrayInputStream(raw), owner, registry);
+            ReflectionTestUtils.setField(channel, "myClientInputStream", stream);
+            assertThat(stream.read(new byte[4096])).isEqualTo(raw.length);
+            // RI 1.3.0-91 emits LF header lines and two terminating CRLFs.
+            String header = wire.substring(0, wire.indexOf("\r\n\r\n") + 2)
+                    .replace("\r\n", "\n") + "\r\n\r\n";
+            request = (SIPRequest) new StringMsgParserFactory().createMessageParser(null)
+                    .parseSIPMessage(header.getBytes(UTF_8), false, false, channel);
+            request.setMessageContent(body.getBytes(UTF_8));
+        } else {
+            request = (SIPRequest) SipFactory.getInstance().createMessageFactory().createRequest(wire);
+        }
         request.setLocalAddress(InetAddress.getByName("192.0.2.1"));
         request.setPeerPacketSourceAddress(InetAddress.getByName("192.0.2.2"));
         request.setPeerPacketSourcePort(5060);
