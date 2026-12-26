@@ -211,9 +211,9 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
                 return null;
             }
             // Exclusivity concerns every identity accepted on this socket, including
-            // passwordless, stale or unmatched registrations. A 403 never reaches here.
+            // passwordless, stale or unmatched REGISTERs and logouts. A 403 never reaches here.
             Socket key = channel == null ? null : channel.identity();
-            boolean exclusive = expires > 0 && key != null && sender.equals(principals.asMap().merge(key, sender,
+            boolean exclusive = key != null && sender.equals(principals.asMap().merge(key, sender,
                     (owner, next) -> owner.equals(next) ? owner : ""));
             synchronized (slot) {
                 if (order <= slot.applied || registrations.getIfPresent(sender) != slot) {
