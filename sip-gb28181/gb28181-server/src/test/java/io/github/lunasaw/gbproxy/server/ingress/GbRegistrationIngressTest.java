@@ -20,6 +20,7 @@ import io.github.lunasaw.sip.common.conf.msg.StringMsgParserFactory;
 import io.github.lunasaw.sip.common.layer.SipLayer;
 import io.github.lunasaw.sip.common.conf.msg.TcpInboundStream;
 import io.github.lunasaw.sip.common.entity.FromDevice;
+import io.github.lunasaw.sip.common.service.RegistrationDecision;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
 import io.github.lunasaw.sip.common.transmit.CustomerSipListener;
 import io.github.lunasaw.sip.common.transmit.DefaultSipListener;
@@ -420,6 +421,232 @@ class GbRegistrationIngressTest {
     }
 
     @Test
+    void deniedRenewalDoesNotSuppressEarlierLogoutOnSameCall() throws Exception {
+        crossedLogoutAndRenewal("a", false, false);
+    }
+
+    @Test
+    void deniedRenewalDoesNotSuppressEarlierLogoutOnAnotherCall() throws Exception {
+        crossedLogoutAndRenewal("independent", false, false);
+    }
+
+    @Test
+    void pendingRenewalCannotHideEarlierLogoutOnSameCall() throws Exception {
+        crossedLogoutAndRenewal("a", true, false);
+    }
+
+    @Test
+    void pendingRenewalCannotHideEarlierLogoutOnAnotherCall() throws Exception {
+        crossedLogoutAndRenewal("independent", true, false);
+    }
+
+    @Test
+    void successOfNewerChallengeSupersedesOldLogoutEvenWhenProofWasReceivedFirst() throws Exception {
+        crossedLogoutAndRenewal("independent", false, true);
+    }
+
+    @Test
+    void newerRenewalCanCompleteAfterACrossedEarlierLogout() throws Exception {
+        crossedLogoutAndRenewal("a", true, true);
+    }
+
+    /** The initiation order is logout, renewal. The proof order is renewal, logout. */
+    private void crossedLogoutAndRenewal(String renewalCall, boolean logoutFirst, boolean renew) throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String logout = issue(transport, OWNER, "a", 3, 0);
+        String renewal = issue(transport, OWNER, renewalCall, 4, 3600);
+        var retry = enqueue(authorized(transport, renewal, OWNER, renewalCall, 5, 3600));
+        if (!logoutFirst) {
+            decide(retry, renew ? VERIFIED : DENIED);
+        }
+        var latest = !logoutFirst && renew ? lastRegistration() : null;
+        if (latest != null) {
+            assertThat(latest.bind(id -> "new")).isTrue();
+        }
+        var revoke = enqueue(authorized(transport, logout, OWNER, "a", 6, 0));
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo(latest == null ? null : "new");
+        decide(revoke, VERIFIED);
+        var offline = lifecycle.get(lifecycle.size() - 1);
+        assertThat(offline.getType()).isEqualTo(LifecycleType.OFFLINE);
+        assertThat(offline.getSession()).isSameAs(latest == null ? old : null);
+        assertThat(old.isCurrent()).isFalse();
+        if (logoutFirst) {
+            decide(retry, renew ? VERIFIED : DENIED);
+            if (renew) {
+                latest = lastRegistration();
+                assertThat(latest).isNotNull();
+                assertThat(latest.bind(id -> "new")).isTrue();
+            }
+        }
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo(renew ? "new" : null);
+        if (renew) {
+            assertThat(latest.isCurrent()).isTrue();
+        }
+    }
+
+    @Test
+    void deniedEarlierLogoutCannotRevokeANewerSuccessfulGeneration() throws Exception {
+        var old = register(transport);
+        var logout = issue(transport, OWNER, "out", 3, 0);
+        var renew = issue(transport, OWNER, "in", 4, 3600);
+        var retry = enqueue(authorized(transport, renew, OWNER, "in", 5, 3600));
+        var revoke = enqueue(authorized(transport, logout, OWNER, "out", 6, 0));
+        decide(retry, VERIFIED);
+        var current = lastRegistration();
+        assertThat(current.bind(id -> "new")).isTrue();
+        decide(revoke, DENIED);
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(current.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("new");
+    }
+
+    @Test
+    void failedRenewalBetweenLogoutSubmissionAndCompletionCannotUnblockOldSession() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String logout = issue(transport, OWNER, "out", 3, 0);
+        String renewal = issue(transport, OWNER, "in", 4, 3600);
+        var retry = enqueue(authorized(transport, renewal, OWNER, "in", 5, 3600));
+        var revoke = enqueue(authorized(transport, logout, OWNER, "out", 6, 0));
+        decide(retry, DENIED);
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        decide(revoke, VERIFIED);
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(lifecycle.get(lifecycle.size() - 1).getSession()).isSameAs(old);
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+    }
+
+    @Test
+    void unverifiedRenewalForTheSameSenderRequiresFreshProofButNotANewSocket() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String renewal = issue(transport, OWNER, "renew", 3, 3600);
+        decide(enqueue(authorized(transport, renewal, OWNER, "renew", 4, 3600)), UNVERIFIED);
+        assertThat(lastRegistration()).isNull();
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        when(devices.authenticateRegistration(anyString(), any())).thenReturn(VERIFIED);
+        var fresh = register(transport);
+        assertThat(fresh.generation()).isNotEqualTo(old.generation());
+        assertThat(fresh.bind(id -> "fresh")).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("fresh");
+    }
+
+    @Test
+    void viaMismatchCannotConcealAnAcceptedIdentityOnTheActualTcpSocket() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String nonce = issue(transport, CHANNEL, "b", 1, 3600);
+        decide(enqueue(registration(transport, nonce, CHANNEL, "b", 2, 3600, "UDP")), UNVERIFIED);
+        assertThat(lastRegistration()).isNull();
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void viaMismatchOnFirstIdentityCanOnlyRemoveTrust() throws Exception {
+        String nonce = issue(transport, CHANNEL, "b", 1, 3600);
+        decide(enqueue(registration(transport, nonce, CHANNEL, "b", 2, 3600, "UDP")), VERIFIED);
+        assertThat(lastRegistration()).isNull();
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void rejectedIdentityWithAMismatchedViaDoesNotChangeTcpOwnership() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        var nonce = issue(transport, CHANNEL, "b", 1, 3600);
+        decide(enqueue(registration(transport, nonce, CHANNEL, "b", 2, 3600, "UDP")), DENIED);
+        assertThat(old.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("old");
+    }
+
+    @Test
+    void acceptedUnverifiedSecondIdentityPermanentlyRetiresSharedSocket() throws Exception {
+        var first = register(transport);
+        assertThat(first.bind(id -> "first")).isTrue();
+        String nonce = issue(transport, CHANNEL, "b", 1, 3600);
+        decide(enqueue(authorized(transport, nonce, CHANNEL, "b", 2, 3600)), UNVERIFIED);
+        assertThat(lastRegistration()).isNull();
+        assertThat(first.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void earlierUnverifiedIdentityAlsoPreventsTrustForAnotherSender() throws Exception {
+        String nonce = issue(transport, CHANNEL, "b", 1, 3600);
+        decide(enqueue(authorized(transport, nonce, CHANNEL, "b", 2, 3600)), UNVERIFIED);
+        assertThat(lastRegistration()).isNull();
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void rejectionOfAnotherIdentityLeavesExistingSessionAlone() throws Exception {
+        var registered = register(transport);
+        assertThat(registered.bind(id -> "current")).isTrue();
+        String nonce = issue(transport, CHANNEL, "b", 1, 3600);
+        decide(enqueue(authorized(transport, nonce, CHANNEL, "b", 2, 3600)), DENIED);
+        assertThat(registered.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("current");
+    }
+
+    @Test
+    void compatibilityAcceptanceWithoutMatchingNonceAlsoDetectsASecondIdentity() throws Exception {
+        var registered = register(transport);
+        assertThat(registered.bind(id -> "current")).isTrue();
+        decide(enqueue(authorized(transport, "unknown", CHANNEL, "b", 2, 3600)), UNVERIFIED);
+        assertThat(lastRegistration()).isNull();
+        assertThat(registered.isCurrent()).isFalse();
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void lateAcceptedSecondIdentityStillPoisonsItsSocketButNotItsReplacement() throws Exception {
+        var registered = register(transport);
+        assertThat(registered.bind(id -> "current")).isTrue();
+        var earlier = issue(transport, CHANNEL, "b", 1, 3600);
+        var delayed = enqueue(authorized(transport, earlier, CHANNEL, "b", 2, 3600));
+        var replacement = connection();
+        var fresh = issue(replacement, CHANNEL, "new", 3, 3600);
+        var next = complete(authorized(replacement, fresh, CHANNEL, "new", 4, 3600));
+        assertThat(next.bind(id -> "second")).isTrue();
+        decide(delayed, UNVERIFIED);
+        assertThat(registered.isCurrent()).isFalse();
+        assertThat(next.isCurrent()).isTrue();
+        assertThat(deliver(replacement, CHANNEL, "alarm.xml").binding()).isEqualTo("second");
+        assertNoTrustUntilReconnect();
+    }
+
+    private void assertNoTrustUntilReconnect() throws Exception {
+        when(devices.authenticateRegistration(anyString(), any())).thenReturn(VERIFIED);
+        assertThat(register(transport)).isNull();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        var fresh = connection();
+        var replacement = register(fresh);
+        assertThat(replacement.bind(id -> "fresh")).isTrue();
+        assertThat(deliver(fresh, OWNER, "alarm.xml").binding()).isEqualTo("fresh");
+    }
+
+    private void decide(Runnable request, RegistrationDecision result) {
+        when(devices.authenticateRegistration(anyString(), any())).thenReturn(result);
+        int count = replies.size();
+        request.run();
+        assertThat(replies).hasSize(count + 1);
+        assertThat(replies.get(count).getStatusCode()).isEqualTo(result == DENIED ? 403 : 200);
+    }
+
+    private String issue(Object connection, String sender, String call, int sequence, int expires) throws Exception {
+        enqueue(authorized(connection, null, sender, call, sequence, expires)).run();
+        var reply = replies.get(replies.size() - 1);
+        assertThat(reply.getStatusCode()).isEqualTo(401);
+        return ((WWWAuthenticateHeader) reply.getHeader(WWWAuthenticateHeader.NAME)).getNonce();
+    }
+
+    @Test
     void multiplexedSendersOnOneSocketAreAmbiguousUntilReconnect() throws Exception {
         var original = register(transport);
         assertThat(original.bind(id -> "one")).isTrue();
@@ -743,15 +970,25 @@ class GbRegistrationIngressTest {
     }
 
     private RequestEvent authorized(Object channel, String nonce, String sender, String call, int seq, int expires) throws Exception {
+        return registration(channel, nonce, sender, call, seq, expires, channel instanceof UDPMessageChannel ? "UDP" : "TCP");
+    }
+
+    private RequestEvent registration(Object channel, String nonce, String sender, String call, int seq,
+                                      int expires, String via) throws Exception {
         String auth = nonce == null ? "" : "Authorization: Digest username=\"" + sender
                 + "\",realm=\"3402000000\",nonce=\"" + nonce + "\",uri=\"sip:" + SERVER + "@192.0.2.1:5060\"\r\n";
         return request(channel, sender, call, seq, "REGISTER", "Contact: <sip:" + sender
-                + "@192.0.2.2:5060>\r\nExpires: " + expires + "\r\n" + auth, "");
+                + "@192.0.2.2:5060>\r\nExpires: " + expires + "\r\n" + auth, "", via);
     }
 
     private RequestEvent request(Object transport, String sender, String call, int seq,
                                  String method, String headers, String body) throws Exception {
-        String via = transport instanceof UDPMessageChannel ? "UDP" : "TCP";
+        return request(transport, sender, call, seq, method, headers, body,
+                transport instanceof UDPMessageChannel ? "UDP" : "TCP");
+    }
+
+    private RequestEvent request(Object transport, String sender, String call, int seq,
+                                 String method, String headers, String body, String via) throws Exception {
         String to = "REGISTER".equals(method) ? sender : SERVER;
         String wire = method + " sip:" + SERVER + "@192.0.2.1:5060 SIP/2.0\r\n"
                 + "Via: SIP/2.0/" + via + " 192.0.2.2:5060;branch=z9hG4bK-event-" + ++branch + "\r\n"
