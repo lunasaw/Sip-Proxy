@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * SIP监听器抽象基类
@@ -205,6 +206,30 @@ public abstract class AbstractSipListener implements SipListener {
      */
     @Override
     public void processRequest(RequestEvent requestEvent) {
+        processPrepared(requestEvent, prepareRequest(requestEvent));
+    }
+
+    /** The sync and async entry points share the same, single capture boundary. */
+    protected List<Consumer<ServerTransaction>> prepareRequest(RequestEvent event) {
+        String method = event.getRequest().getMethod();
+        List<SipRequestProcessor> processors = REQUEST_PROCESSOR_MAP.get(method);
+        if (CollectionUtils.isEmpty(processors)) {
+            return List.of();
+        }
+        List<Consumer<ServerTransaction>> actions = new ArrayList<>(processors.size());
+        for (SipRequestProcessor processor : processors) {
+            Consumer<ServerTransaction> action = null;
+            try {
+                action = processor.prepare(event);
+            } catch (RuntimeException failure) {
+                log.warn("SIP ingress capture unavailable, method={}", method);
+            }
+            actions.add(action != null ? action : tx -> processor.process(event, tx));
+        }
+        return actions;
+    }
+
+    protected void processPrepared(RequestEvent requestEvent, List<Consumer<ServerTransaction>> actions) {
         Timer.Sample sample = sipMetrics != null ? sipMetrics.startTimer() : null;
         String method = requestEvent.getRequest().getMethod();
         ServerTransaction serverTransaction = null;
@@ -229,8 +254,7 @@ public abstract class AbstractSipListener implements SipListener {
                 sipMetrics.recordMethodCall(method);
             }
 
-            List<SipRequestProcessor> sipRequestProcessors = REQUEST_PROCESSOR_MAP.get(method);
-            if (CollectionUtils.isEmpty(sipRequestProcessors)) {
+            if (actions.isEmpty()) {
                 log.warn("暂不支持方法 {} 的请求", method);
                 if (sipMetrics != null) {
                     sipMetrics.recordError("UNSUPPORTED_METHOD", method);
@@ -282,9 +306,8 @@ public abstract class AbstractSipListener implements SipListener {
             }
 
             // 同步处理请求，传入预创建的事务
-            for (SipRequestProcessor sipRequestProcessor : sipRequestProcessors) {
-                // 使用新的重载方法，支持传入服务器事务
-                sipRequestProcessor.process(requestEvent, serverTransaction);
+            for (Consumer<ServerTransaction> action : actions) {
+                action.accept(serverTransaction);
             }
 
             if (sipMetrics != null) {

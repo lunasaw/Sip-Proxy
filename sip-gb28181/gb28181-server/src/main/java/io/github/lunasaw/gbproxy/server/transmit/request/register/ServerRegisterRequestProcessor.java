@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 import javax.sip.RequestEvent;
+import javax.sip.ServerTransaction;
 import javax.sip.header.AuthorizationHeader;
 import javax.sip.header.ContactHeader;
 import javax.sip.header.Header;
@@ -23,11 +25,13 @@ import com.luna.common.date.DateUtils;
 import gov.nist.javax.sip.header.SIPDateHeader;
 import gov.nist.javax.sip.message.SIPRequest;
 import io.github.lunasaw.gb28181.common.entity.GbSipDate;
+import io.github.lunasaw.gbproxy.server.ingress.GbIngressRegistry;
 import io.github.lunasaw.gbproxy.server.transmit.event.ServerLifecycleEvent;
 import io.github.lunasaw.gbproxy.server.transmit.request.ServerAbstractSipRequestProcessor;
 import io.github.lunasaw.sip.common.constant.SipHeaderConstants;
 import io.github.lunasaw.sip.common.entity.RemoteAddressInfo;
 import io.github.lunasaw.sip.common.entity.SipTransaction;
+import io.github.lunasaw.sip.common.service.RegistrationDecision;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
 import io.github.lunasaw.sip.common.transmit.ResponseCmd;
 import io.github.lunasaw.sip.common.transmit.request.GbExtensionHeaderDecorator;
@@ -40,7 +44,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * REGISTER 请求处理器：协议层完成 401 挑战 / 200 OK，业务侧通过事件总线感知。
  *
- * <p>密码校验下沉到 {@link ServerDeviceSupplier#authenticate(String, SIPRequest)}，
+ * <p>密码校验下沉到 {@link ServerDeviceSupplier#authenticateRegistration(String, SIPRequest)}，
+ * 默认兼容原 {@link ServerDeviceSupplier#authenticate(String, SIPRequest)}，仅显式核验可授予可信代次。
  * 业务方一般实现为
  * {@code DigestServerAuthenticationHelper.doAuthenticatePlainTextPassword(request, password)}。
  *
@@ -65,52 +70,76 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
     @Autowired
     private ApplicationEventPublisher publisher;
 
+    @Autowired
+    private GbIngressRegistry ingress;
+
+    @Override
+    public Consumer<ServerTransaction> prepare(RequestEvent evt) {
+        if (ingress == null) {
+            return null;
+        }
+        SIPRequest original = (SIPRequest) evt.getRequest();
+        var attempt = ingress.begin(original);
+        SIPRequest frozen = (SIPRequest) original.clone();
+        return tx -> process(evt, frozen, attempt);
+    }
+
     @Override
     public void process(RequestEvent evt) {
+        process(evt, (SIPRequest) evt.getRequest(), null);
+    }
+
+    private void process(RequestEvent evt, SIPRequest request, GbIngressRegistry.Attempt attempt) {
         try {
-            SIPRequest request = (SIPRequest) evt.getRequest();
             int expires = request.getExpires().getExpires();
             boolean isRegister = expires > 0;
             String userId = SipUtils.getUserIdFromFromHeader(request);
 
-            log.debug("处理{}请求：用户ID = {}, 过期时间 = {}", isRegister ? "注册" : "注销", userId, expires);
+            log.debug("处理{}请求，过期时间 = {}", isRegister ? "注册" : "注销", expires);
 
             RegisterInfo registerInfo = buildRegisterInfo(request, expires);
             SipTransaction sipTransaction = SipUtils.getSipTransaction(request);
 
-            processRegistration(evt, request, userId, registerInfo, sipTransaction, isRegister);
+            processRegistration(evt, request, userId, registerInfo, sipTransaction, isRegister, attempt);
         } catch (Exception e) {
-            log.error("处理REGISTER请求异常：evt = {}", evt, e);
+            log.error("处理REGISTER请求异常, type={}", e.getClass().getSimpleName());
+        } finally {
+            if (attempt != null) {
+                attempt.finish();
+            }
         }
     }
 
     private void processRegistration(RequestEvent evt, SIPRequest request, String userId,
-                                     RegisterInfo registerInfo, SipTransaction sipTransaction, boolean isRegister) {
+                                     RegisterInfo registerInfo, SipTransaction sipTransaction, boolean isRegister,
+                                     GbIngressRegistry.Attempt attempt) {
         AuthorizationHeader authHead = (AuthorizationHeader) request.getHeader(AuthorizationHeader.NAME);
         if (authHead == null) {
-            sendAuthChallenge(evt, userId);
+            sendAuthChallenge(evt, userId, attempt);
             return;
         }
 
-        if (!serverDeviceSupplier.authenticate(userId, request)) {
-            log.warn("REGISTER鉴权失败：userId = {}", userId);
+        RegistrationDecision decision = serverDeviceSupplier.authenticateRegistration(userId, request);
+        if (decision == null || decision == RegistrationDecision.DENIED) {
+            log.warn("REGISTER鉴权失败");
             ResponseCmd.sendResponse(Response.FORBIDDEN, "Forbidden", evt);
             return;
         }
 
         List<Header> okHeaderList = getRegisterOkHeaderList(request);
         ResponseCmd.response(Response.OK).phrase("OK").requestEvent(evt).headers(okHeaderList).send();
+        var session = attempt == null ? null : attempt.accepted(decision, userId, registerInfo.getExpire());
         if (isRegister) {
-            publisher.publishEvent(ServerLifecycleEvent.register(this, userId, registerInfo));
+            publisher.publishEvent(ServerLifecycleEvent.register(this, userId, registerInfo, session));
             publisher.publishEvent(ServerLifecycleEvent.online(this, userId, sipTransaction));
         } else {
-            publisher.publishEvent(ServerLifecycleEvent.offline(this, userId, registerInfo, sipTransaction));
+            publisher.publishEvent(ServerLifecycleEvent.offline(this, userId, registerInfo, sipTransaction, session));
         }
     }
 
-    private void sendAuthChallenge(RequestEvent evt, String userId) {
+    private void sendAuthChallenge(RequestEvent evt, String userId, GbIngressRegistry.Attempt attempt) {
+        String nonce = DigestServerAuthenticationHelper.generateNonce();
         try {
-            String nonce = DigestServerAuthenticationHelper.generateNonce();
             WWWAuthenticateHeader wwwAuthenticateHeader =
                     SipRequestUtils.createWWWAuthenticateHeader(DigestServerAuthenticationHelper.DEFAULT_SCHEME,
                             "3402000000", nonce, DigestServerAuthenticationHelper.DEFAULT_ALGORITHM);
@@ -123,10 +152,16 @@ public class ServerRegisterRequestProcessor extends ServerAbstractSipRequestProc
                 headers.add(xGbVer);
             }
 
+            if (attempt != null) {
+                attempt.challenge(nonce);
+            }
             ResponseCmd.response(Response.UNAUTHORIZED).phrase("Unauthorized").requestEvent(evt).headers(headers).send();
             publisher.publishEvent(ServerLifecycleEvent.challenge(this, userId));
         } catch (Exception e) {
-            log.error("发送认证挑战失败：用户ID = {}", userId, e);
+            if (attempt != null) {
+                attempt.cancelChallenge(nonce);
+            }
+            log.error("发送认证挑战失败, type={}", e.getClass().getSimpleName());
         }
     }
 
