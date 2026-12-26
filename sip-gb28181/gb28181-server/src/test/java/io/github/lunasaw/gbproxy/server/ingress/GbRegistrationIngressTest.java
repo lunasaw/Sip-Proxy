@@ -565,6 +565,51 @@ class GbRegistrationIngressTest {
     }
 
     @Test
+    void acceptedLogoutByADifferentIdentityAlsoDisprovesExclusiveTcpOwnership() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String nonce = issue(transport, CHANNEL, "other", 1, 0);
+        decide(enqueue(authorized(transport, nonce, CHANNEL, "other", 2, 0)), VERIFIED);
+        var offline = lifecycle.get(lifecycle.size() - 1);
+        assertThat(offline.getType()).isEqualTo(LifecycleType.OFFLINE);
+        assertThat(offline.getSession()).isNull();
+        assertThat(old.isCurrent()).isFalse();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isNull();
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void unverifiedLogoutBeforeAnotherIdentityAlsoPreventsTrustOnThisSocket() throws Exception {
+        String nonce = issue(transport, CHANNEL, "other", 1, 0);
+        decide(enqueue(authorized(transport, nonce, CHANNEL, "other", 2, 0)), UNVERIFIED);
+        assertThat(lifecycle.get(lifecycle.size() - 1).getType()).isEqualTo(LifecycleType.OFFLINE);
+        assertNoTrustUntilReconnect();
+    }
+
+    @Test
+    void rejectedLogoutByADifferentIdentityKeepsTheExistingOwner() throws Exception {
+        var old = register(transport);
+        assertThat(old.bind(id -> "old")).isTrue();
+        String nonce = issue(transport, CHANNEL, "other", 1, 0);
+        decide(enqueue(authorized(transport, nonce, CHANNEL, "other", 2, 0)), DENIED);
+        assertThat(old.isCurrent()).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("old");
+    }
+
+    @Test
+    void logoutFollowedByTheSameOwnerGetsANewGenerationOnTheSameSocket() throws Exception {
+        var old = register(transport);
+        String nonce = issue(transport, OWNER, "out", 3, 0);
+        decide(enqueue(authorized(transport, nonce, OWNER, "out", 4, 0)), VERIFIED);
+        assertThat(lifecycle.get(lifecycle.size() - 1).getSession()).isSameAs(old);
+        assertThat(old.isCurrent()).isFalse();
+        var fresh = register(transport);
+        assertThat(fresh.generation()).isNotEqualTo(old.generation());
+        assertThat(fresh.bind(id -> "fresh")).isTrue();
+        assertThat(deliver(transport, OWNER, "alarm.xml").binding()).isEqualTo("fresh");
+    }
+
+    @Test
     void acceptedUnverifiedSecondIdentityPermanentlyRetiresSharedSocket() throws Exception {
         var first = register(transport);
         assertThat(first.bind(id -> "first")).isTrue();
