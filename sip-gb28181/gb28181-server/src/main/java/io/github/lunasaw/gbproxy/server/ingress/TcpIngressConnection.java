@@ -33,10 +33,10 @@ final class TcpIngressConnection {
         this.parser = new WeakReference<>(parser);
     }
 
+    /** Physical source only. A conflicting Via may rule out trust but cannot hide socket reuse. */
     static TcpIngressConnection capture(SIPRequest request) {
         Object source = request.getMessageChannel();
-        if (source == null || source.getClass() != TCPMessageChannel.class
-                || !"TCP".equalsIgnoreCase(request.getTopmostViaHeader().getTransport())) {
+        if (source == null || source.getClass() != TCPMessageChannel.class) {
             return null;
         }
         if (!(read(SOCKET, source) instanceof Socket socket)

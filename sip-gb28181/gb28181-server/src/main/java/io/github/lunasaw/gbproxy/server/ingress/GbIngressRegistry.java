@@ -77,6 +77,10 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
             return null;
         }
         Object stamp = TcpInboundStream.take(request, channel.identity(), this);
+        var via = request.getTopmostViaHeader();
+        if (via == null || !"TCP".equalsIgnoreCase(via.getTransport())) {
+            return null;
+        }
         return stamp instanceof Evidence evidence ? evidence : null;
     }
 
@@ -84,10 +88,6 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
     public Attempt begin(SIPRequest request) {
         var channel = TcpIngressConnection.capture(request);
         var observed = take(request, channel);
-        if (observed == null) {
-            // A legacy registration may revoke a session, but cannot establish a new trusted one.
-            channel = null;
-        }
         long order = observed == null ? arrival.incrementAndGet() : observed.order();
         Instant received = observed == null ? clock.instant() : observed.received();
         String sender = SipUtils.getUserIdFromFromHeader(request);
@@ -99,23 +99,28 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
         long sequence = request.getCSeq().getSeqNumber();
         int expires = request.getExpires().getExpires();
         if (auth == null) {
-            return new Attempt(received, sender, call, sequence, expires, channel, order, null);
+            return new Attempt(received, sender, call, sequence, expires,
+                    observed == null ? null : channel, order, null, Proof.UNMATCHED);
         }
         Slot slot = registrations.get(sender, key -> new Slot());
         Attempt proof = auth.getNonce() == null ? null : challenges.asMap().remove(auth.getNonce());
-        boolean verified = proof != null && proof.issued < order && channel != null && channel.same(proof.channel)
+        boolean matched = observed != null && proof != null && proof.issued < order
+                && channel.same(proof.channel)
                 && sender.equals(auth.getUsername()) && sender.equals(proof.sender)
                 && call != null && call.equals(proof.call) && sequence > proof.sequence
                 && !received.isBefore(proof.received) && received.isBefore(proof.received.plus(CHALLENGE_TTL));
+        // A challenge and its response form one operation. A later proof can still be
+        // denied, so only a successful 200 advances the sender's applied order.
+        long operation = matched ? proof.order : order;
         synchronized (slot) {
-            if (verified && (proof.order <= slot.applied || proof.order <= slot.newestProof)) {
-                return null;
+            Proof status = Proof.UNMATCHED;
+            if (matched) {
+                status = slot.pending.higher(operation) == null ? Proof.MATCHED : Proof.OVERTAKEN;
             }
-            if (verified) {
-                slot.newestProof = proof.order;
-                slot.pending.add(order);
+            if (operation > slot.applied) {
+                slot.pending.add(operation);
             }
-            return new Attempt(received, sender, call, sequence, expires, verified ? channel : null, order, slot);
+            return new Attempt(received, sender, call, sequence, expires, channel, operation, slot, status);
         }
     }
 
@@ -151,6 +156,8 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
                 facts.type(), facts.time(), facts.priority(), binding);
     }
 
+    private enum Proof { UNMATCHED, MATCHED, OVERTAKEN }
+
     /** One REGISTER envelope. Holds no request or credentials. */
     public final class Attempt {
         private final Instant received;
@@ -162,9 +169,10 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
         private final long order;
         private long issued;
         private final Slot slot;
+        private final Proof proof;
 
         private Attempt(Instant received, String sender, String call, long sequence, int expires,
-                        TcpIngressConnection channel, long order, Slot slot) {
+                        TcpIngressConnection channel, long order, Slot slot, Proof proof) {
             this.received = received;
             this.sender = sender;
             this.call = call;
@@ -173,6 +181,7 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
             this.channel = channel;
             this.order = order;
             this.slot = slot;
+            this.proof = proof;
         }
 
         public void challenge(String nonce) {
@@ -197,9 +206,15 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
 
         /** Apply only after successful authentication and the original 200 response. */
         public GbRegistrationSession accepted(RegistrationDecision decision, String userId, int lifetime) {
-            if (closed || slot == null || !sender.equals(userId) || lifetime != expires) {
+            if (closed || slot == null || !sender.equals(userId) || lifetime != expires
+                    || decision == null || decision == RegistrationDecision.DENIED) {
                 return null;
             }
+            // Exclusivity concerns every identity accepted on this socket, including
+            // passwordless, stale or unmatched registrations. A 403 never reaches here.
+            Socket key = channel == null ? null : channel.identity();
+            boolean exclusive = expires > 0 && key != null && sender.equals(principals.asMap().merge(key, sender,
+                    (owner, next) -> owner.equals(next) ? owner : ""));
             synchronized (slot) {
                 if (order <= slot.applied || registrations.getIfPresent(sender) != slot) {
                     return null;
@@ -215,13 +230,11 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
                 if (expires <= 0) {
                     return previous;
                 }
-                if (decision != RegistrationDecision.VERIFIED || channel == null || !channel.open()
-                        || !clock.instant().isBefore(received.plusSeconds(expires))) {
-                    return null;
-                }
-                Socket key = channel.identity();
-                if (key == null || !sender.equals(principals.asMap().merge(key, sender,
-                        (owner, next) -> owner.equals(next) ? owner : ""))) {
+                // A crossed earlier proof may revoke its predecessor, but it must not
+                // issue a binding while an already queued later operation is unresolved.
+                if (decision != RegistrationDecision.VERIFIED || proof == Proof.UNMATCHED
+                        || (proof == Proof.OVERTAKEN && !slot.pending.isEmpty()) || !exclusive
+                        || !channel.open() || !clock.instant().isBefore(received.plusSeconds(expires))) {
                     return null;
                 }
                 slot.current = new Session(this);
@@ -233,7 +246,6 @@ public final class GbIngressRegistry implements TcpInboundStream.Observer {
     private static final class Slot {
         private volatile Session current;
         private long applied;
-        private long newestProof;
         private final NavigableSet<Long> pending = new TreeSet<>();
 
         synchronized Session ready() {
