@@ -43,7 +43,7 @@ public class SubscribeResponseProcessor extends ServerAbstractSipResponseProcess
                 return;
             }
 
-            String deviceId = SipUtils.getUserIdFromFromHeader(response);
+            String deviceId = SipUtils.getUserIdFromToHeader(response);
             publisher.publishEvent(new ServerQueryResponseEvent(this, deviceId, null, new DeviceSubscribeResponse(callId, statusCode)));
 
             if (statusCode == Response.OK) {

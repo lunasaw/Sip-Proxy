@@ -313,6 +313,15 @@ public class Gb28181EventForwarder
     }
 
     @Override
+    public void onDeviceCommandResponse(String deviceId, DeviceCommandResponse response) {
+        switch (response.getCmdType()) {
+            case "Alarm", "MobilePosition", "DeviceControl", "Broadcast" ->
+                    emit("gb28181.Response." + response.getCmdType(), deviceId, response.getSn(), response);
+            default -> log.debug("Unsupported device receipt type");
+        }
+    }
+
+    @Override
     public void onPresetQueryResponse(String deviceId, PresetQueryResponse response) {
         emit("gb28181.Response.PresetQuery", deviceId, null, response);
     }

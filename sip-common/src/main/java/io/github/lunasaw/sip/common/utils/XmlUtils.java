@@ -27,6 +27,25 @@ import lombok.SneakyThrows;
  */
 public class XmlUtils {
 
+    // JAXBContext is thread-safe; Unmarshaller/Marshaller are not. ClassValue keeps
+    // entries tied to the bound DTO classes instead of retaining their class loaders.
+    private static final ClassValue<JAXBContext> READ_CONTEXTS = new ClassValue<>() {
+        @Override
+        @SneakyThrows
+        protected JAXBContext computeValue(Class<?> type) {
+            return JAXBContext.newInstance(type);
+        }
+    };
+
+    @SneakyThrows
+    private static JAXBContext readContext(Class<?> type) {
+        // Do not cache provider selection across a caller-supplied context class loader.
+        if (Thread.currentThread().getContextClassLoader() != type.getClassLoader()) {
+            return JAXBContext.newInstance(type);
+        }
+        return READ_CONTEXTS.get(type);
+    }
+
     /**
      * 将对象序列化为XML字符串。
      *
@@ -56,7 +75,7 @@ public class XmlUtils {
      */
     @SneakyThrows
     public static <T> Object parseObj(String xmlStr, Class<T> clazz, String charset) {
-        JAXBContext jaxbContext = JAXBContext.newInstance(clazz);
+        JAXBContext jaxbContext = readContext(clazz);
         Unmarshaller unmarshaller = jaxbContext.createUnmarshaller();
         return unmarshaller.unmarshal(new StringReader(new String(xmlStr.getBytes(charset), charset)));
     }

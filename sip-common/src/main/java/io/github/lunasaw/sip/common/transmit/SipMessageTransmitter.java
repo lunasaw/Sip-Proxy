@@ -158,7 +158,7 @@ public class SipMessageTransmitter {
      * @throws SipException SIP异常
      */
     private static void sendTcpMessage(String ip, Message message) throws SipException {
-        SipProviderImpl tcpSipProvider = SipLayer.getTcpSipProvider(ip);
+        SipProviderImpl tcpSipProvider = SipLayer.getTcpSipProvider(ip, localPort(message));
         if (tcpSipProvider == null) {
             log.error("[发送信息失败] 未找到tcp://{}的监听信息", ip);
             return;
@@ -179,7 +179,7 @@ public class SipMessageTransmitter {
      * @throws SipException SIP异常
      */
     private static void sendUdpMessage(String ip, Message message) throws SipException {
-        SipProviderImpl sipProvider = SipLayer.getUdpSipProvider(ip);
+        SipProviderImpl sipProvider = SipLayer.getUdpSipProvider(ip, localPort(message));
         if (sipProvider == null) {
             log.error("[发送信息失败] 未找到udp://{}的监听信息", ip);
             return;
@@ -190,6 +190,13 @@ public class SipMessageTransmitter {
         } else if (message instanceof Response) {
             sipProvider.sendResponse((Response)message);
         }
+    }
+
+    // A response carries the peer's Via. Its port must never select our local socket.
+    private static int localPort(Message message) {
+        if (!(message instanceof Request)) return -1;
+        ViaHeader via = (ViaHeader) message.getHeader(ViaHeader.NAME);
+        return via == null ? -1 : via.getPort();
     }
 
     /**
@@ -215,8 +222,8 @@ public class SipMessageTransmitter {
      * 有状态发送：走 ClientTransaction，JAIN-SIP 在 INVITE / SUBSCRIBE 等会自动创建 Dialog。
      * 调用方负责在发送后处理返回的 Dialog（如注册到 {@link DialogRegistry}）。
      *
-     * <p>仅供需要后续 dialog 内消息的方法使用（INVITE / SUBSCRIBE）。REGISTER / MESSAGE /
-     * NOTIFY 等无 dialog 语义的请求继续用 {@link #transmitMessage} 无状态发送，避免 Timer F
+     * <p>用于需要后续 dialog 内消息的方法（INVITE / SUBSCRIBE），也用于初始 REGISTER
+     * 以便挑战处理读取原始 Expires。MESSAGE / NOTIFY 等其他无 dialog 语义的请求继续用 {@link #transmitMessage} 无状态发送，避免 Timer F
      * 重传与现有重试逻辑冲突。
      *
      * @param ip      目标 IP
@@ -228,8 +235,8 @@ public class SipMessageTransmitter {
         String transport = getTransport(request);
         try {
             SipProviderImpl provider = Constant.TCP.equalsIgnoreCase(transport)
-                    ? SipLayer.getTcpSipProvider(ip)
-                    : SipLayer.getUdpSipProvider(ip);
+                    ? SipLayer.getTcpSipProvider(ip, localPort(request))
+                    : SipLayer.getUdpSipProvider(ip, localPort(request));
             if (provider == null) {
                 log.error("[发送信息失败] 未找到 {}://{} 的监听信息", transport, ip);
                 return null;
@@ -263,8 +270,8 @@ public class SipMessageTransmitter {
         String transport = getTransport(request);
         try {
             SipProviderImpl provider = Constant.TCP.equalsIgnoreCase(transport)
-                    ? SipLayer.getTcpSipProvider(ip)
-                    : SipLayer.getUdpSipProvider(ip);
+                    ? SipLayer.getTcpSipProvider(ip, localPort(request))
+                    : SipLayer.getUdpSipProvider(ip, localPort(request));
             if (provider == null) {
                 log.error("[发送信息失败] 未找到 {}://{} 的监听信息", transport, ip);
                 return null;
