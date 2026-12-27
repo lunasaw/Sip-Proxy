@@ -158,7 +158,7 @@ public class SipMessageTransmitter {
      * @throws SipException SIP异常
      */
     private static void sendTcpMessage(String ip, Message message) throws SipException {
-        SipProviderImpl tcpSipProvider = SipLayer.getTcpSipProvider(ip);
+        SipProviderImpl tcpSipProvider = SipLayer.getTcpSipProvider(ip, localPort(message));
         if (tcpSipProvider == null) {
             log.error("[发送信息失败] 未找到tcp://{}的监听信息", ip);
             return;
@@ -179,7 +179,7 @@ public class SipMessageTransmitter {
      * @throws SipException SIP异常
      */
     private static void sendUdpMessage(String ip, Message message) throws SipException {
-        SipProviderImpl sipProvider = SipLayer.getUdpSipProvider(ip);
+        SipProviderImpl sipProvider = SipLayer.getUdpSipProvider(ip, localPort(message));
         if (sipProvider == null) {
             log.error("[发送信息失败] 未找到udp://{}的监听信息", ip);
             return;
@@ -190,6 +190,13 @@ public class SipMessageTransmitter {
         } else if (message instanceof Response) {
             sipProvider.sendResponse((Response)message);
         }
+    }
+
+    // A response carries the peer's Via. Its port must never select our local socket.
+    private static int localPort(Message message) {
+        if (!(message instanceof Request)) return -1;
+        ViaHeader via = (ViaHeader) message.getHeader(ViaHeader.NAME);
+        return via == null ? -1 : via.getPort();
     }
 
     /**
@@ -228,8 +235,8 @@ public class SipMessageTransmitter {
         String transport = getTransport(request);
         try {
             SipProviderImpl provider = Constant.TCP.equalsIgnoreCase(transport)
-                    ? SipLayer.getTcpSipProvider(ip)
-                    : SipLayer.getUdpSipProvider(ip);
+                    ? SipLayer.getTcpSipProvider(ip, localPort(request))
+                    : SipLayer.getUdpSipProvider(ip, localPort(request));
             if (provider == null) {
                 log.error("[发送信息失败] 未找到 {}://{} 的监听信息", transport, ip);
                 return null;
@@ -263,8 +270,8 @@ public class SipMessageTransmitter {
         String transport = getTransport(request);
         try {
             SipProviderImpl provider = Constant.TCP.equalsIgnoreCase(transport)
-                    ? SipLayer.getTcpSipProvider(ip)
-                    : SipLayer.getUdpSipProvider(ip);
+                    ? SipLayer.getTcpSipProvider(ip, localPort(request))
+                    : SipLayer.getUdpSipProvider(ip, localPort(request));
             if (provider == null) {
                 log.error("[发送信息失败] 未找到 {}://{} 的监听信息", transport, ip);
                 return null;

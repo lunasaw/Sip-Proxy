@@ -1,6 +1,5 @@
 package io.github.lunasaw.sip.common.layer;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -37,8 +36,8 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 public class SipLayer implements InitializingBean {
 
-    private static final Map<String, SipProviderImpl> tcpSipProviderMap = new ConcurrentHashMap<>();
-    private static final Map<String, SipProviderImpl> udpSipProviderMap = new ConcurrentHashMap<>();
+    private static final SipProviderRegistry tcpProviders = new SipProviderRegistry();
+    private static final SipProviderRegistry udpProviders = new SipProviderRegistry();
 
     // 记录已创建的监听点，避免重复创建
     private static final Map<String, Boolean>         listeningPoints   = new ConcurrentHashMap<>();
@@ -60,57 +59,32 @@ public class SipLayer implements InitializingBean {
 
 
     public static SipProviderImpl getUdpSipProvider(String ip) {
-        if (ObjectUtils.isEmpty(ip)) {
-            return udpSipProviderMap.values().stream().findFirst().orElse(null);
-        }
+        return getUdpSipProvider(ip, -1);
+    }
 
-        // 首先尝试精确匹配
-        SipProviderImpl provider = udpSipProviderMap.get(ip);
-        if (provider != null) {
-            return provider;
-        }
-
-        // 如果请求IP是0.0.0.0，尝试获取任意可用的Provider
-        if ("0.0.0.0".equals(ip)) {
-            return udpSipProviderMap.values().stream().findFirst().orElse(null);
-        }
-
-        // 如果Provider是0.0.0.0监听的，可以处理任意IP的请求
-        return udpSipProviderMap.get("0.0.0.0");
+    /** Select the UDP listener for an outbound request with a locally generated Via. */
+    public static SipProviderImpl getUdpSipProvider(String ip, int port) {
+        return udpProviders.find(ip, port);
     }
 
     public static SipProviderImpl getUdpSipProvider() {
-        if (udpSipProviderMap.isEmpty()) {
-            throw new RuntimeException("ListeningPoint Not Exist");
-        }
-        return udpSipProviderMap.values().stream().findFirst().get();
+        SipProviderImpl first = udpProviders.first();
+        if (first == null) throw new RuntimeException("ListeningPoint Not Exist");
+        return first;
     }
 
     public static SipProviderImpl getTcpSipProvider() {
-        if (tcpSipProviderMap.size() != 1) {
-            return null;
-        }
-        return tcpSipProviderMap.values().stream().findFirst().get();
+        var providers = tcpProviders.snapshot();
+        return providers.size() == 1 ? providers.values().iterator().next() : null;
     }
 
     public static SipProviderImpl getTcpSipProvider(String ip) {
-        if (ObjectUtils.isEmpty(ip)) {
-            return tcpSipProviderMap.values().stream().findFirst().orElse(null);
-        }
+        return getTcpSipProvider(ip, -1);
+    }
 
-        // 首先尝试精确匹配
-        SipProviderImpl provider = tcpSipProviderMap.get(ip);
-        if (provider != null) {
-            return provider;
-        }
-
-        // 如果请求IP是0.0.0.0，尝试获取任意可用的Provider
-        if ("0.0.0.0".equals(ip)) {
-            return tcpSipProviderMap.values().stream().findFirst().orElse(null);
-        }
-
-        // 如果Provider是0.0.0.0监听的，可以处理任意IP的请求
-        return tcpSipProviderMap.get("0.0.0.0");
+    /** Select the TCP listener for an outbound request with a locally generated Via. */
+    public static SipProviderImpl getTcpSipProvider(String ip, int port) {
+        return tcpProviders.find(ip, port);
     }
 
     public static String getMonitorIp() {
@@ -122,11 +96,11 @@ public class SipLayer implements InitializingBean {
     }
 
     public static Map<String, SipProviderImpl> getTcpSipProviderMap() {
-        return new HashMap<>(tcpSipProviderMap);
+        return tcpProviders.snapshot();
     }
 
     public static Map<String, SipProviderImpl> getUdpSipProviderMap() {
-        return new HashMap<>(udpSipProviderMap);
+        return udpProviders.snapshot();
     }
 
     /**
@@ -188,6 +162,7 @@ public class SipLayer implements InitializingBean {
         // 只有当TCP或UDP至少有一个成功时，才标记为已创建
         if (tcpSuccess || udpSuccess) {
             markListeningPointCreated(monitorIp, port);
+            isShuttingDown = false;
             if (!monitorIpList.contains(monitorIp)) {
                 monitorIpList.add(monitorIp);
             }
@@ -236,7 +211,7 @@ public class SipLayer implements InitializingBean {
 
             tcpSipProvider.setDialogErrorsAutomaticallyHandled();
             tcpSipProvider.addSipListener(listener);
-            tcpSipProviderMap.put(monitorIp, tcpSipProvider);
+            tcpProviders.add(monitorIp, port, tcpSipProvider, listener);
             log.info("[SIP SERVER] tcp://{}:{} 启动成功", monitorIp, port);
             return true;
         } catch (TransportNotSupportedException
@@ -257,7 +232,7 @@ public class SipLayer implements InitializingBean {
             SipProviderImpl udpSipProvider = (SipProviderImpl)sipStack.createSipProvider(udpListeningPoint);
             udpSipProvider.addSipListener(listener);
 
-            udpSipProviderMap.put(monitorIp, udpSipProvider);
+            udpProviders.add(monitorIp, port, udpSipProvider, listener);
             log.info("[SIP SERVER] udp://{}:{} 启动成功", monitorIp, port);
             return true;
         } catch (TransportNotSupportedException
@@ -275,31 +250,13 @@ public class SipLayer implements InitializingBean {
     public synchronized void removeListeningPoint(String monitorIp, int port) {
         String key = getListeningPointKey(monitorIp, port);
 
-        // 快速清理TCP Provider
-        SipProviderImpl tcpProvider = tcpSipProviderMap.remove(monitorIp);
-        if (tcpProvider != null) {
-            try {
-                tcpProvider.removeSipListener(sipListener);
-                log.debug("[SIP SERVER] 清理TCP监听点: {}:{}", monitorIp, port);
-            } catch (Exception e) {
-                log.debug("[SIP SERVER] 清理TCP监听点异常: {}", e.getMessage());
-            }
-        }
-
-        // 快速清理UDP Provider
-        SipProviderImpl udpProvider = udpSipProviderMap.remove(monitorIp);
-        if (udpProvider != null) {
-            try {
-                udpProvider.removeSipListener(sipListener);
-                log.debug("[SIP SERVER] 清理UDP监听点: {}:{}", monitorIp, port);
-            } catch (Exception e) {
-                log.debug("[SIP SERVER] 清理UDP监听点异常: {}", e.getMessage());
-            }
-        }
-
-        // 移除监听点记录
+        tcpProviders.remove(monitorIp, port);
+        udpProviders.remove(monitorIp, port);
         listeningPoints.remove(key);
-        monitorIpList.remove(monitorIp);
+        if (!tcpProviders.contains(monitorIp) && !udpProviders.contains(monitorIp)
+            && !"0.0.0.0".equals(monitorIp)) {
+            monitorIpList.remove(monitorIp);
+        }
     }
 
     /**
@@ -311,29 +268,8 @@ public class SipLayer implements InitializingBean {
         // 设置关闭标志
         isShuttingDown = true;
 
-        // 快速清理所有TCP Provider
-        for (SipProviderImpl provider : tcpSipProviderMap.values()) {
-            try {
-                if (sipListener != null) {
-                    provider.removeSipListener(sipListener);
-                }
-            } catch (Exception e) {
-                log.debug("[SIP SERVER] 清理TCP Provider异常: {}", e.getMessage());
-            }
-        }
-        tcpSipProviderMap.clear();
-
-        // 快速清理所有UDP Provider
-        for (SipProviderImpl provider : udpSipProviderMap.values()) {
-            try {
-                if (sipListener != null) {
-                    provider.removeSipListener(sipListener);
-                }
-            } catch (Exception e) {
-                log.debug("[SIP SERVER] 清理UDP Provider异常: {}", e.getMessage());
-            }
-        }
-        udpSipProviderMap.clear();
+        tcpProviders.clear();
+        udpProviders.clear();
 
         // 清理监听点记录
         listeningPoints.clear();
