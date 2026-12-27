@@ -1,5 +1,6 @@
 package io.github.lunasaw.gbproxy.server.transmit.event;
 
+import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
 import lombok.Getter;
 import org.springframework.context.ApplicationEvent;
 
@@ -18,8 +19,15 @@ public class ServerNotifyEvent extends ApplicationEvent {
     /** typed payload：DeviceAlarmNotify/DeviceKeepLiveNotify/MediaStatusNotify/MobilePositionNotify/UpgradeResultNotify/UploadSnapShotFinishedNotify */
     private final Object payload;
 
+    private final transient GbAlarmReceipt receipt;
+
     public ServerNotifyEvent(Object source, String deviceId, Object payload) {
+        this(source, deviceId, payload, null);
+    }
+
+    public ServerNotifyEvent(Object source, String deviceId, Object payload, GbAlarmReceipt receipt) {
         super(source);
+        this.receipt = receipt;
         this.deviceId = deviceId;
         this.payload = payload;
     }

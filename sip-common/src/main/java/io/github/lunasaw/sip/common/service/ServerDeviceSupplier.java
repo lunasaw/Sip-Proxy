@@ -73,4 +73,12 @@ public interface ServerDeviceSupplier extends DeviceSupplier {
     default boolean authenticate(String userId, SIPRequest request) {
         return true;
     }
+
+    /**
+     * Preserves the original decision by default. A legacy boolean may mean optional or
+     * disabled authentication, so it can never establish a verified transport binding.
+     */
+    default RegistrationDecision authenticateRegistration(String userId, SIPRequest request) {
+        return authenticate(userId, request) ? RegistrationDecision.UNVERIFIED : RegistrationDecision.DENIED;
+    }
 }

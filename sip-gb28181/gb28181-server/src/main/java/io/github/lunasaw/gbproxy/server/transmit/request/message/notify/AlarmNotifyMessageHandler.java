@@ -1,12 +1,13 @@
 package io.github.lunasaw.gbproxy.server.transmit.request.message.notify;
 
+import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
 import io.github.lunasaw.gbproxy.server.transmit.event.ServerNotifyEvent;
-
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceAlarmNotify;
 import io.github.lunasaw.gbproxy.server.transmit.request.message.MessageServerHandlerAbstract;
 import io.github.lunasaw.sip.common.entity.Device;
 import io.github.lunasaw.sip.common.entity.DeviceSession;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
+import io.github.lunasaw.sip.common.utils.XmlUtils;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +15,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import javax.sip.RequestEvent;
+import java.util.Objects;
 
 /**
  * 处理设备告警信息
@@ -40,6 +42,15 @@ public class AlarmNotifyMessageHandler extends MessageServerHandlerAbstract {
 
     @Override
     public void handForEvt(RequestEvent event) {
+        publish(event, getXmlStr(), null);
+    }
+
+    @Override
+    public void handleWithXml(RequestEvent event, String xml, Object context) {
+        publish(event, xml, context instanceof GbAlarmReceipt receipt ? receipt : null);
+    }
+
+    private void publish(RequestEvent event, String xml, GbAlarmReceipt receipt) {
         if (!serverDeviceSupplier.checkDevice(event)) {
             return;
         }
@@ -52,9 +63,22 @@ public class AlarmNotifyMessageHandler extends MessageServerHandlerAbstract {
             return;
         }
 
-        DeviceAlarmNotify deviceAlarmNotify = parseXml(DeviceAlarmNotify.class);
+        DeviceAlarmNotify alarm = (DeviceAlarmNotify) XmlUtils.parseObj(xml, DeviceAlarmNotify.class);
+        if (receipt != null && !matches(receipt, userId, alarm)) {
+            receipt = null;
+        }
+        publisher.publishEvent(new ServerNotifyEvent(this, alarm.deviceId, alarm, receipt));
+    }
 
-        publisher.publishEvent(new ServerNotifyEvent(this, deviceAlarmNotify.deviceId, deviceAlarmNotify));
+    private static boolean matches(GbAlarmReceipt receipt, String sender, DeviceAlarmNotify alarm) {
+        return (receipt.session() == null || Objects.equals(receipt.session().senderId(), sender))
+                && CMD_TYPE.equals(alarm.getCmdType())
+                && Objects.equals(receipt.deviceId(), alarm.getDeviceId())
+                && Objects.equals(receipt.sn(), alarm.getSn())
+                && Objects.equals(receipt.alarmMethod(), alarm.getAlarmMethod())
+                && Objects.equals(receipt.alarmType(), alarm.getInfo() == null ? null : alarm.getInfo().getAlarmType())
+                && Objects.equals(receipt.alarmTime(), alarm.getAlarmTime())
+                && Objects.equals(receipt.alarmPriority(), alarm.getAlarmPriority());
     }
 
     @Override

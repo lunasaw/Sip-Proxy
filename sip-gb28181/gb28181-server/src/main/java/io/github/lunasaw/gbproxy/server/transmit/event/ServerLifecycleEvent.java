@@ -4,6 +4,7 @@ import io.github.lunasaw.gbproxy.server.api.dto.LifecycleType;
 import io.github.lunasaw.gbproxy.server.transmit.request.register.RegisterInfo;
 import io.github.lunasaw.sip.common.entity.RemoteAddressInfo;
 import io.github.lunasaw.sip.common.entity.SipTransaction;
+import io.github.lunasaw.gbproxy.server.api.ingress.GbRegistrationSession;
 import lombok.Getter;
 import org.springframework.context.ApplicationEvent;
 
@@ -26,11 +27,19 @@ public class ServerLifecycleEvent extends ApplicationEvent {
     private final SipTransaction sipTransaction;
     /** type=REMOTE_ADDRESS_CHANGED 时非空 */
     private final RemoteAddressInfo remoteAddressInfo;
+    private final transient GbRegistrationSession session;
 
     public ServerLifecycleEvent(Object source, LifecycleType type, String deviceId,
                                 RegisterInfo registerInfo, SipTransaction sipTransaction,
                                 RemoteAddressInfo remoteAddressInfo) {
+        this(source, type, deviceId, registerInfo, sipTransaction, remoteAddressInfo, null);
+    }
+
+    private ServerLifecycleEvent(Object source, LifecycleType type, String deviceId, RegisterInfo registerInfo,
+                                 SipTransaction sipTransaction, RemoteAddressInfo remoteAddressInfo,
+                                 GbRegistrationSession session) {
         super(source);
+        this.session = session;
         this.type = type;
         this.deviceId = deviceId;
         this.registerInfo = registerInfo;
@@ -39,7 +48,12 @@ public class ServerLifecycleEvent extends ApplicationEvent {
     }
 
     public static ServerLifecycleEvent register(Object source, String deviceId, RegisterInfo info) {
-        return new ServerLifecycleEvent(source, LifecycleType.REGISTER, deviceId, info, null, null);
+        return register(source, deviceId, info, null);
+    }
+
+    public static ServerLifecycleEvent register(Object source, String deviceId, RegisterInfo info,
+                                                 GbRegistrationSession session) {
+        return new ServerLifecycleEvent(source, LifecycleType.REGISTER, deviceId, info, null, null, session);
     }
 
     public static ServerLifecycleEvent challenge(Object source, String deviceId) {
@@ -51,7 +65,12 @@ public class ServerLifecycleEvent extends ApplicationEvent {
     }
 
     public static ServerLifecycleEvent offline(Object source, String deviceId, RegisterInfo info, SipTransaction tx) {
-        return new ServerLifecycleEvent(source, LifecycleType.OFFLINE, deviceId, info, tx, null);
+        return offline(source, deviceId, info, tx, null);
+    }
+
+    public static ServerLifecycleEvent offline(Object source, String deviceId, RegisterInfo info, SipTransaction tx,
+                                                GbRegistrationSession session) {
+        return new ServerLifecycleEvent(source, LifecycleType.OFFLINE, deviceId, info, tx, null, session);
     }
 
     public static ServerLifecycleEvent remoteAddressChanged(Object source, String deviceId, RemoteAddressInfo addr) {
