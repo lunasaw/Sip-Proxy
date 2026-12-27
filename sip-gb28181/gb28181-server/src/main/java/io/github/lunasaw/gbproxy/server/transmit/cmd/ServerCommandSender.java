@@ -1,7 +1,6 @@
 package io.github.lunasaw.gbproxy.server.transmit.cmd;
 
 import com.luna.common.check.Assert;
-import com.luna.common.date.DateUtils;
 import com.luna.common.text.RandomStrUtil;
 import io.github.lunasaw.gb28181.common.history.AlarmHistory;
 import io.github.lunasaw.gb28181.common.history.AlarmHistoryXml;
@@ -25,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import javax.sip.address.SipURI;
+import java.time.Instant;
 import java.util.Date;
 
 /**
@@ -133,9 +133,8 @@ public class ServerCommandSender {
      * @return SIP Call-ID
      */
     public String deviceRecordInfoQuery(String deviceId, long startTime, long endTime) {
-        return deviceRecordInfoQuery(deviceId,
-            DateUtils.formatDateTime(new Date(startTime)),
-            DateUtils.formatDateTime(new Date(endTime)));
+        // Epoch windows are absolute. Do not turn them into ambiguous server-local device times.
+        return deviceRecordInfoQuery(deviceId, Instant.ofEpochMilli(startTime).toString(), Instant.ofEpochMilli(endTime).toString());
     }
 
     /**
@@ -288,8 +287,8 @@ public class ServerCommandSender {
                                     String startPriority, String endPriority,
                                     String alarmMethod, String alarmType) {
         DeviceAlarmQuery q = new DeviceAlarmQuery(CmdTypeEnum.ALARM.getType(), sn(), deviceId);
-        q.setStartTime(DateUtils.formatDateTime(startTime));
-        q.setEndTime(DateUtils.formatDateTime(endTime));
+        q.setStartTime(startTime == null ? null : startTime.toInstant().toString());
+        q.setEndTime(endTime == null ? null : endTime.toInstant().toString());
         q.setStartAlarmPriority(startPriority);
         q.setEndAlarmPriority(endPriority);
         q.setAlarmMethod(alarmMethod);
@@ -765,7 +764,7 @@ public class ServerCommandSender {
     public String deviceBroadcast(String deviceId) {
         FromDevice from = deviceSupplier.getServerFromDevice();
         return send("MESSAGE", deviceId,
-            new DeviceBroadcastNotify(CmdTypeEnum.BROADCAST.getType(), from.getUserId(), deviceId));
+            new DeviceBroadcastNotify(CmdTypeEnum.BROADCAST.getType(), sn(), deviceId, from.getUserId(), deviceId));
     }
 
     /**
@@ -875,6 +874,8 @@ public class ServerCommandSender {
         String target = channelId == null || channelId.isBlank() ? deviceId : channelId;
         ToDevice to = getToDevice(deviceId);
         to.setUserId(target);
+        // The responder assigns the To tag on this new dialog, even if the supplier supplied a default.
+        to.setToTag(null);
         to.setStreamMode(streamMode.name());
         FromDevice from = deviceSupplier.getServerFromDevice();
         String ssrc = requestedSsrc != null ? requestedSsrc

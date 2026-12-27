@@ -16,6 +16,8 @@ import jakarta.xml.bind.annotation.XmlAccessType;
 import jakarta.xml.bind.annotation.XmlAccessorType;
 import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import jakarta.xml.bind.annotation.adapters.XmlAdapter;
+import jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -82,7 +84,21 @@ public class DeviceConfigDownloadResponse extends XmlBean {
     private SVACDecodeConfig svacDecodeConfig;
 
     @XmlElement(name = "VideoParamAttribute")
+    @XmlJavaTypeAdapter(VideoAdapter.class)
     private VideoParamAttributeConfig videoParamAttribute;
+
+    /** DeviceConfig control wraps the attribute. ConfigDownload has a single VideoParamAttribute element. */
+    public static final class VideoAdapter extends XmlAdapter<VideoParamAttributeConfig.VideoParamAttribute, VideoParamAttributeConfig> {
+        @Override
+        public VideoParamAttributeConfig unmarshal(VideoParamAttributeConfig.VideoParamAttribute value) {
+            return value == null ? null : new VideoParamAttributeConfig(value);
+        }
+
+        @Override
+        public VideoParamAttributeConfig.VideoParamAttribute marshal(VideoParamAttributeConfig value) {
+            return value == null ? null : value.getVideoParamAttribute();
+        }
+    }
 
     @XmlElement(name = "VideoRecordPlan")
     private VideoRecordPlanConfig videoRecordPlan;
@@ -101,6 +117,33 @@ public class DeviceConfigDownloadResponse extends XmlBean {
 
     @XmlElement(name = "OSDConfig")
     private OsdConfig osdConfig;
+
+    @XmlElement(name = "AudioParam")
+    private AudioParam audioParam;
+
+    /** Preserve the original constructor for pre-audio SDK consumers. */
+    public DeviceConfigDownloadResponse(String sn, String deviceId, String result, BasicParamConfig basicParam,
+            VideoParamOptConfig videoParamOpt, SVACEncodeConfig svacEncodeConfig, SVACDecodeConfig svacDecodeConfig,
+            VideoParamAttributeConfig videoParamAttribute, VideoRecordPlanConfig videoRecordPlan,
+            VideoAlarmRecordConfig videoAlarmRecord, PictureMaskConfig pictureMask, FrameMirrorConfig frameMirror,
+            AlarmReportConfig alarmReport, OsdConfig osdConfig) {
+        this(sn, deviceId, result, basicParam, videoParamOpt, svacEncodeConfig, svacDecodeConfig, videoParamAttribute,
+                videoRecordPlan, videoAlarmRecord, pictureMask, frameMirror, alarmReport, osdConfig, null);
+    }
+
+    @Getter
+    @Setter
+    @XmlAccessorType(XmlAccessType.FIELD)
+    public static class AudioParam {
+        @XmlElement(name = "AudioEnable")
+        private Integer audioEnable;
+        @XmlElement(name = "AudioFormat")
+        private String audioFormat;
+        @XmlElement(name = "SampleRate")
+        private Integer sampleRate;
+        @XmlElement(name = "Channels")
+        private Integer channels;
+    }
 
     /**
      * GB28181-2022 §A.2.1.19 基本参数配置（占位，业务方按需补字段）。

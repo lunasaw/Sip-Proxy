@@ -77,6 +77,15 @@ public class DeviceAlarmNotify extends XmlBean {
     @XmlElement(name = "Info")
     private AlarmInfo info;
 
+    @XmlElement(name = "AlarmDescription")
+    private String alarmDescription;
+
+    /** Backward-compatible constructor for callers before AlarmDescription was exposed. */
+    public DeviceAlarmNotify(String cmdType, String sn, String deviceId, String alarmPriority, String alarmMethod,
+            String alarmTime, String longitude, String latitude, AlarmInfo info) {
+        this(cmdType, sn, deviceId, alarmPriority, alarmMethod, alarmTime, longitude, latitude, info, null);
+    }
+
     public DeviceAlarmNotify(String cmdType, String sn, String deviceId) {
         this.cmdType = cmdType;
         this.sn = sn;
