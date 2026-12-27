@@ -1,31 +1,32 @@
 package io.github.lunasaw.sip.common.conf.msg;
 
+import gov.nist.javax.sip.message.SIPMessage;
 import gov.nist.javax.sip.parser.MessageParser;
 import gov.nist.javax.sip.parser.MessageParserFactory;
 import gov.nist.javax.sip.stack.SIPTransactionStack;
 
-/**
- * JAIN-SIP MessageParserFactory 实现，提供无状态的 StringMsgParser 单例。
- */
+/** The parser is stateless. TCP receive evidence lives only on its own input stream. */
 public class StringMsgParserFactory implements MessageParserFactory {
+    private static final StringMsgParser PARSER = new StringMsgParser();
+    private static final MessageParser TRACKING_PARSER = (bytes, readBody, strict, listener) -> {
+        TcpInboundStream stream = TcpInboundStream.from(listener);
+        boolean complete = false;
+        try {
+            SIPMessage parsed = PARSER.parseSIPMessage(bytes, readBody, strict, listener);
+            if (stream != null) {
+                stream.onParsed(bytes, parsed);
+            }
+            complete = true;
+            return parsed;
+        } finally {
+            if (!complete && stream != null) {
+                stream.discard();
+            }
+        }
+    };
 
-    /**
-     * msg parser is completely stateless, reuse isntance for the whole stack
-     * fixes https://github.com/RestComm/jain-sip/issues/92
-     */
-    private static StringMsgParser msgParser = new StringMsgParser();
-
-    /*
-     * (non-Javadoc)
-     * @see gov.nist.javax.sip.parser.MessageParserFactory#createMessageParser(gov.nist.javax.sip.stack.SIPTransactionStack)
-     */
-    /**
-     * 创建消息解析器，返回共享的无状态单例。
-     *
-     * @param stack SIP事务栈
-     * @return 消息解析器实例
-     */
+    @Override
     public MessageParser createMessageParser(SIPTransactionStack stack) {
-        return msgParser;
+        return TRACKING_PARSER;
     }
 }

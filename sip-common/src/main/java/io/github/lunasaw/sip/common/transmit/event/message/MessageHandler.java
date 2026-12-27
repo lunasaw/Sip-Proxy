@@ -85,6 +85,11 @@ public interface MessageHandler extends RequestHandler {
         }
     }
 
+    /** Pass through immutable ingress facts without changing existing handler implementations. */
+    default void handleWithXml(RequestEvent event, String xml, Object context) {
+        handleWithXml(event, xml);
+    }
+
     /**
      * 处理标签
      *

@@ -1,5 +1,6 @@
 package io.github.lunasaw.sip.common.transmit;
 
+import io.github.lunasaw.sip.common.conf.SipRejectionPolicy;
 import io.github.lunasaw.sip.common.utils.TraceUtils;
 import io.micrometer.core.instrument.Timer;
 import lombok.Getter;
@@ -10,8 +11,10 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import javax.sip.*;
 import javax.sip.message.Response;
+import java.util.List;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * 异步SIP监听器
@@ -49,7 +52,7 @@ public abstract class AsyncSipListener extends AbstractSipListener {
         executor.setQueueCapacity(1000);
         executor.setKeepAliveSeconds(60);
         executor.setThreadNamePrefix("async-sip-");
-        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setRejectedExecutionHandler(new SipRejectionPolicy());
 
         // 自定义线程工厂
         executor.setThreadFactory(new ThreadFactory() {
@@ -84,7 +87,10 @@ public abstract class AsyncSipListener extends AbstractSipListener {
         Timer.Sample sample = sipMetrics != null ? sipMetrics.startTimer() : null;
         String method = requestEvent.getRequest().getMethod();
 
+        List<Consumer<ServerTransaction>> prepared = List.of();
         try {
+            var actions = prepareRequest(requestEvent);
+            prepared = actions;
             // 记录方法调用
             if (sipMetrics != null) {
                 sipMetrics.recordMethodCall(method);
@@ -97,8 +103,7 @@ public abstract class AsyncSipListener extends AbstractSipListener {
             messageExecutor.execute(() -> {
                 try {
                     TraceUtils.setTraceId(traceId);
-                    // 调用父类的processRequest方法进行实际处理
-                    super.processRequest(requestEvent);
+                    super.processPrepared(requestEvent, actions);
 
                     if (sipMetrics != null) {
                         sipMetrics.recordMessageProcessed(method, "ASYNC_SUCCESS");
@@ -117,6 +122,7 @@ public abstract class AsyncSipListener extends AbstractSipListener {
             });
 
         } catch (Exception e) {
+            releasePrepared(prepared);
             log.error("异步处理请求异常: method={}", method, e);
             if (sipMetrics != null) {
                 sipMetrics.recordError("ASYNC_DISPATCH_ERROR", method);
