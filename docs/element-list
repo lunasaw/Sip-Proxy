@@ -52,9 +52,11 @@ io.github.lunasaw.gbproxy.client.transmit.response.register
 io.github.lunasaw.gbproxy.server
 io.github.lunasaw.gbproxy.server.api
 io.github.lunasaw.gbproxy.server.api.dto
+io.github.lunasaw.gbproxy.server.api.ingress
 io.github.lunasaw.gbproxy.server.config
 io.github.lunasaw.gbproxy.server.entity
 io.github.lunasaw.gbproxy.server.enums
+io.github.lunasaw.gbproxy.server.ingress
 io.github.lunasaw.gbproxy.server.service
 io.github.lunasaw.gbproxy.server.transmit.cmd
 io.github.lunasaw.gbproxy.server.transmit.cmd.strategy
