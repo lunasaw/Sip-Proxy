@@ -35,6 +35,7 @@ public class MessageRequestBuilder extends AbstractSipRequestBuilder {
 
     @Override
     protected void customizeRequest(Request request, FromDevice fromDevice, ToDevice toDevice, SipMessage sipMessage) {
+        requestSymmetricResponse(request);
         // 添加User-Agent头部
         UserAgentHeader userAgentHeader = SipRequestUtils.createUserAgentHeader(fromDevice.getAgent());
         request.addHeader(userAgentHeader);

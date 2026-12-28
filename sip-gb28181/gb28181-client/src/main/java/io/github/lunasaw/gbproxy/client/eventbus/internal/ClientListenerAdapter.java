@@ -44,7 +44,7 @@ import io.github.lunasaw.gb28181.common.entity.query.PresetQuery;
 import io.github.lunasaw.gb28181.common.entity.query.SDCardStatusQuery;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackListResponse;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackResponse;
-import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigResponse;
+import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigDownloadResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceInfo;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceRecord;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceResponse;
@@ -149,7 +149,7 @@ public class ClientListenerAdapter {
         }
 
         // 分支二：其余 query 按 Java 类型分发（Java 17 instanceof pattern）
-        FromDevice from = supplier.getClientFromDevice();
+        FromDevice from = supplier.getClientFromDevice(event.getSipId());
         if (from == null) {
             log.warn("ClientDeviceSupplier.getClientFromDevice() 返回 null，无法回包: query={}",
                     q.getClass().getSimpleName());
@@ -206,12 +206,12 @@ public class ClientListenerAdapter {
                 ClientCommandSender.sendPresetQueryResponse(from, to, resp);
             }
         } else if (q instanceof DeviceConfigDownload dcd) {
-            DeviceConfigResponse resp = listener.onConfigDownloadQuery(event.getSipId(), dcd);
+            DeviceConfigDownloadResponse resp = listener.onConfigDownload(event.getSipId(), dcd);
             if (resp != null) {
                 if (resp.getSn() == null) {
                     resp.setSn(dcd.getSn());
                 }
-                ClientCommandSender.sendDeviceConfigCommand(from, to, resp);
+                ClientCommandSender.sendConfigDownloadResponse(from, to, resp);
             }
         } else {
             log.debug("未识别的查询类型: {}", q.getClass().getSimpleName());
@@ -219,7 +219,7 @@ public class ClientListenerAdapter {
     }
 
     private void handleDeviceQuery(QueryListener listener, ClientQueryEvent event, DeviceQuery dq) {
-        FromDevice from = supplier.getClientFromDevice();
+        FromDevice from = supplier.getClientFromDevice(event.getSipId());
         if (from == null) {
             log.warn("ClientDeviceSupplier.getClientFromDevice() 返回 null，无法回包: cmdType={}", dq.getCmdType());
             return;
@@ -314,33 +314,33 @@ public class ClientListenerAdapter {
         for (ControlListener l : listeners) {
             // 13 个 control 类互为兄弟节点，顺序无关
             if (cmd instanceof DeviceControlPtz c) {
-                l.onPtzControl(event.getUserId(), c);
+                l.onPtzControl(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlTeleBoot c) {
-                l.onTeleBoot(event.getUserId(), c);
+                l.onTeleBoot(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlRecordCmd c) {
-                l.onRecord(event.getUserId(), c);
+                l.onRecord(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlGuard c) {
-                l.onGuard(event.getUserId(), c);
+                l.onGuard(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlAlarm c) {
-                l.onAlarmReset(event.getUserId(), c);
+                l.onAlarmReset(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlIFame c) {
-                l.onIFrame(event.getUserId(), c);
+                l.onIFrame(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlDragIn c) {
-                l.onDragIn(event.getUserId(), c);
+                l.onDragIn(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlDragOut c) {
-                l.onDragOut(event.getUserId(), c);
+                l.onDragOut(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlPosition c) {
-                l.onHomePositionControl(event.getUserId(), c);
+                l.onHomePositionControl(event.getSipId(), c);
             } else if (cmd instanceof DeviceUpgradeControl c) {
-                l.onDeviceUpgrade(event.getUserId(), c);
+                l.onDeviceUpgrade(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlPTZPrecise c) {
-                l.onPtzPrecise(event.getUserId(), c);
+                l.onPtzPrecise(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlSDCardFormat c) {
-                l.onFormatSdCard(event.getUserId(), c);
+                l.onFormatSdCard(event.getSipId(), c);
             } else if (cmd instanceof DeviceControlTargetTrack c) {
-                l.onTargetTrack(event.getUserId(), c);
+                l.onTargetTrack(event.getSipId(), c);
             } else {
-                l.onUnknownControl(event.getUserId(), cmd);
+                l.onUnknownControl(event.getSipId(), cmd);
             }
         }
     }

@@ -60,6 +60,14 @@ final class SipProviderRegistry {
         return latest(exact == null ? wildcard : exact);
     }
 
+    String boundAddress(SipProviderImpl provider, int port) {
+        for (var row : byAddress.entrySet()) {
+            Binding point = row.getValue().get(port);
+            if (point != null && point.provider == provider) return row.getKey();
+        }
+        return null;
+    }
+
     SipProviderImpl first() {
         return byAddress.values().stream().findFirst().map(SipProviderRegistry::latest).orElse(null);
     }

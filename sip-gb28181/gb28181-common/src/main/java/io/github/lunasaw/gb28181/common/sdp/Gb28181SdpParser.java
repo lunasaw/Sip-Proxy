@@ -53,6 +53,10 @@ public final class Gb28181SdpParser implements SdpParser<GbSessionDescription> {
 
         GbSessionDescription gb = new GbSessionDescription(rfc.getBaseSdb());
         for (String line : split.allOriginalLines) {
+            if (line.startsWith("u=")) {
+                if (gb.getMediaUri() != null) throw new SdpParseException(0, 0, "Duplicate media URI");
+                gb.setMediaUri(line.substring(2).trim());
+            }
             applyOne(line, gb);
         }
         interpreter.interpret(gb);

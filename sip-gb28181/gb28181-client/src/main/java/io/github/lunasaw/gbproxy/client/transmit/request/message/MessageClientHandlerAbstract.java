@@ -61,11 +61,12 @@ public abstract class MessageClientHandlerAbstract extends MessageHandlerAbstrac
         DeviceSession deviceSession = new DeviceSession(userId, sipId);
 
         // 设置FromDevice - 客户端响应时使用
-        FromDevice clientFromDevice = clientDeviceSupplier.getClientFromDevice();
+        FromDevice clientFromDevice = clientDeviceSupplier.getClientFromDevice(sipId);
         if (clientFromDevice == null) {
             // log 这里获取不到客户端发送设备，表示当前配置未启动客户端，需要抛出异常
             throw new RuntimeException("获取不到客户端发送设备，表示当前配置未启动客户端");
         }
+        deviceSession.setUserId(clientFromDevice.getUserId());
         deviceSession.setFromDevice(clientFromDevice);
 
         // 设置ToDevice - 响应的目标设备（通常是服务端）

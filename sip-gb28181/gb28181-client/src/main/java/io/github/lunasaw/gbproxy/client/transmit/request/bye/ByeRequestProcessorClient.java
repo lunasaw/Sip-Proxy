@@ -33,8 +33,12 @@ public class ByeRequestProcessorClient extends SipRequestProcessorAbstract {
     @Autowired
     private ApplicationEventPublisher publisher;
 
+    @Autowired(required = false)
+    private io.github.lunasaw.sip.common.service.ClientDeviceSupplier supplier;
+
     @Override
     public void process(RequestEvent evt) {
+        if (supplier != null && !supplier.acceptsBye(evt)) return;
         try {
             SIPRequest request = (SIPRequest) evt.getRequest();
             String fromUserId = SipUtils.getUserIdFromFromHeader(request);

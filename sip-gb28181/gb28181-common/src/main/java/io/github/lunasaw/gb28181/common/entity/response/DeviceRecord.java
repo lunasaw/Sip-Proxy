@@ -7,7 +7,6 @@ import jakarta.xml.bind.annotation.*;
 
 import io.github.lunasaw.gb28181.common.entity.base.DeviceBase;
 import lombok.Getter;
-import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
@@ -35,14 +34,13 @@ import lombok.Setter;
  */
 @Getter
 @Setter
-@NoArgsConstructor
 @XmlRootElement(name = "Response")
 @XmlAccessorType(XmlAccessType.FIELD)
 public class DeviceRecord extends DeviceBase {
 
-
-    @XmlElement(name = "CmdType")
-    private String cmdType = CmdTypeEnum.RECORD_INFO.getType();
+    public DeviceRecord() {
+        setCmdType(CmdTypeEnum.RECORD_INFO.getType());
+    }
 
     /**
      * 总数
@@ -53,9 +51,31 @@ public class DeviceRecord extends DeviceBase {
     /**
      * "ONLINE":"OFFLINE"
      */
-    @XmlElement(name = "Item")
-    @XmlElementWrapper(name = "RecordList")
+    @XmlTransient
     private List<RecordItem> recordList;
+
+    // SumNum 为本次查询总数，Num 始终按当前分包中的实际条目数生成。
+    @XmlElement(name = "RecordList")
+    private Items getWireItems() {
+        if (recordList == null) return null;
+        Items batch = new Items();
+        batch.items = recordList;
+        batch.num = recordList.size();
+        return batch;
+    }
+
+    private void setWireItems(Items batch) {
+        recordList = batch == null ? null : batch.items;
+    }
+
+    @XmlType(name = "DeviceRecordItems")
+    @XmlAccessorType(XmlAccessType.FIELD)
+    private static final class Items {
+        @XmlAttribute(name = "Num")
+        private int num;
+        @XmlElement(name = "Item")
+        private List<RecordItem> items = new java.util.ArrayList<>();
+    }
 
     public DeviceRecord(String cmdType, String sn, String deviceId) {
         super(cmdType, sn, deviceId);

@@ -1,6 +1,9 @@
 package io.github.lunasaw.gbproxy.server.transmit.request.message.response;
 
 import io.github.lunasaw.gb28181.common.entity.response.DeviceCommandResponse;
+import gov.nist.javax.sip.message.SIPRequest;
+import gov.nist.javax.sip.stack.MessageChannel;
+import io.github.lunasaw.gbproxy.server.transmit.event.ServerControlResultEvent;
 import io.github.lunasaw.gbproxy.server.transmit.event.ServerQueryResponseEvent;
 import io.github.lunasaw.gbproxy.server.transmit.request.message.MessageServerHandlerAbstract;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
@@ -30,6 +33,19 @@ public abstract class DeviceCommandResponseHandler extends MessageServerHandlerA
                 || result.getDeviceId() == null || result.getSn() == null || result.getSn().isBlank()) return;
         // PTZ addresses a channel. Route by the verified SIP sender, never by the XML channel ID.
         // The platform resolves the channel under this parent before displaying a receipt.
+        if ("DeviceControl".equals(type) && result.getDeviceId().matches("[0-9]{20}")
+                && ("OK".equals(result.getResult()) || "ERROR".equals(result.getResult()))
+                && event.getRequest() instanceof SIPRequest request
+                && request.getMessageChannel() instanceof MessageChannel channel) {
+            String transport = channel.getTransport();
+            boolean udp = "UDP".equalsIgnoreCase(transport);
+            var address = udp ? request.getPeerPacketSourceAddress() : request.getRemoteAddress();
+            int port = udp ? request.getPeerPacketSourcePort() : request.getRemotePort();
+            if ((udp || "TCP".equalsIgnoreCase(transport)) && address != null && port > 0) {
+                publisher.publishEvent(new ServerControlResultEvent(session.getUserId(), result.getDeviceId(),
+                    result.getSn(), result.getResult(), transport, address.getHostAddress(), port));
+            }
+        }
         boolean channelPtz = "DeviceControl".equals(type) && "PTZCmd".equals(result.getControlType())
                 && result.getDeviceId().matches("[0-9]{20}");
         if (!channelPtz && !session.getUserId().equals(result.getDeviceId())) return;

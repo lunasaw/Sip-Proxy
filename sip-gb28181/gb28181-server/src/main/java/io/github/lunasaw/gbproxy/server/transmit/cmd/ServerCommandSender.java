@@ -781,6 +781,7 @@ public class ServerCommandSender {
         to.setStreamMode(streamMode.name());
         FromDevice from = deviceSupplier.getServerFromDevice();
         InviteRequest req = new InviteRequest(deviceId, streamMode, sdpIp, mediaPort);
+        req.prepareVideo(to, from.getUserId());
         return factory.getStrategy("server", "INVITE")
             .execute(CommandContext.builder()
                 .role("server").commandType("INVITE")
@@ -823,6 +824,7 @@ public class ServerCommandSender {
         FromDevice from = deviceSupplier.getServerFromDevice();
         // InviteRequest 用 channelId 构造 SDP：o=/u= 行与 Subject 第一段同样为通道编码。
         InviteRequest req = new InviteRequest(channelId, streamMode, sdpIp, mediaPort);
+        req.prepareVideo(to, from.getUserId());
         return factory.getStrategy("server", "INVITE")
             .execute(CommandContext.builder()
                 .role("server").commandType("INVITE")
@@ -846,6 +848,7 @@ public class ServerCommandSender {
         to.setStreamMode(streamMode.name());
         FromDevice from = deviceSupplier.getServerFromDevice();
         InviteRequest req = new InviteRequest(deviceId, streamMode, sdpIp, mediaPort, startTime, endTime);
+        req.prepareVideo(to, from.getUserId());
         return factory.getStrategy("server", "INVITE")
             .execute(CommandContext.builder()
                 .role("server").commandType("INVITE")
@@ -900,7 +903,9 @@ public class ServerCommandSender {
         ToDevice to = getToDevice(deviceId);
         to.setStreamMode(streamMode.name());
         FromDevice from = deviceSupplier.getServerFromDevice();
-        String ssrc = io.github.lunasaw.gb28181.common.entity.utils.GbUtil.genSsrc(deviceId);
+        String ssrc = io.github.lunasaw.gb28181.common.entity.utils.GbUtil.mediaSsrc(from.getUserId(), true);
+        to.setSubject(io.github.lunasaw.gbproxy.server.entity.InviteEntity.getSubject(deviceId, ssrc, from.getUserId()));
+        to.setToTag(null);
         String content = io.github.lunasaw.gbproxy.server.entity.InviteEntity
             .getInviteDownloadBody(streamMode, deviceId, sdpIp, mediaPort, ssrc, startTime, endTime, downloadSpeed).toString();
         return factory.getStrategy("server", "INVITE")

@@ -52,7 +52,7 @@ public class HomePositionMessageHandler extends MessageServerHandlerAbstract {
             log.warn("解析看守位信息查询应答失败: deviceId={}", userId);
             return;
         }
-        publisher.publishEvent(new ServerQueryResponseEvent(this, userId, null, response));
+        publisher.publishEvent(new ServerQueryResponseEvent(this, userId, response.getSn(), response));
     }
 
     @Override

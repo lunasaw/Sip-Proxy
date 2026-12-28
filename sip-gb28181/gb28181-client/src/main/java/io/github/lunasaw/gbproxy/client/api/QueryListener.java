@@ -17,6 +17,7 @@ import io.github.lunasaw.gb28181.common.entity.notify.DeviceAlarmNotify;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackListResponse;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigResponse;
+import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigDownloadResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceInfo;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceRecord;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceResponse;
@@ -125,6 +126,24 @@ public interface QueryListener {
      */
     default DeviceConfigResponse onConfigDownloadQuery(String platformId, DeviceConfigDownload query) {
         return null;
+    }
+
+    /**
+     * 设备配置查询应答。兼容只实现旧回调的业务方，线上始终使用 ConfigDownload，
+     * DeviceConfig 仅用于配置设置应答。
+     *
+     * @param platformId 请求平台
+     * @param query 配置查询
+     * @return 查询结果与可公开的配置字段，null 表示不应答
+     */
+    default DeviceConfigDownloadResponse onConfigDownload(String platformId, DeviceConfigDownload query) {
+        var result = onConfigDownloadQuery(platformId, query);
+        if (result == null) return null;
+        var response = new DeviceConfigDownloadResponse();
+        response.setSn(query.getSn());
+        response.setDeviceId(query.getDeviceId());
+        response.setResult(result.getResult());
+        return response;
     }
 
     /**
