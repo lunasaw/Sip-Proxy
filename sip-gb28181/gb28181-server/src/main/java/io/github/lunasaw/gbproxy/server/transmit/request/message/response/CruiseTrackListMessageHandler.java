@@ -46,7 +46,7 @@ public class CruiseTrackListMessageHandler extends MessageServerHandlerAbstract 
             log.warn("解析巡航轨迹列表查询应答失败: deviceId={}", userId);
             return;
         }
-        publisher.publishEvent(new ServerQueryResponseEvent(this, userId, null, response));
+        publisher.publishEvent(new ServerQueryResponseEvent(this, userId, response.getSn(), response));
     }
 
     @Override

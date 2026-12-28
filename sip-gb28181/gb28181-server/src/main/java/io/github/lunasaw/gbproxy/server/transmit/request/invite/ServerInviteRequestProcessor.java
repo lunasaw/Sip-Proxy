@@ -1,6 +1,7 @@
 package io.github.lunasaw.gbproxy.server.transmit.request.invite;
 
 import javax.sip.RequestEvent;
+import javax.sip.ServerTransaction;
 import javax.sip.message.Response;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,11 @@ public class ServerInviteRequestProcessor extends SipRequestProcessorAbstract {
 
     @Override
     public void process(RequestEvent evt) {
+        process(evt, evt.getServerTransaction());
+    }
+
+    @Override
+    public void process(RequestEvent evt, ServerTransaction transaction) {
         // 同 JVM 同时启用 client/server 时，To-Header 不匹配本端身份则跳过，避免重复处理
         if (!serverDeviceSupplier.checkDevice(evt)) {
             return;
@@ -64,11 +70,11 @@ public class ServerInviteRequestProcessor extends SipRequestProcessorAbstract {
             log.info("📺 服务端收到INVITE请求: callId={}, fromUserId={}, toUserId={}", callId, fromUserId, toUserId);
 
             // 1. 立即发 100 Trying，防止对端按 T1 退避重传
-            ResponseCmd.sendResponse(Response.TRYING, evt);
+            ResponseCmd.sendResponse(Response.TRYING, evt, transaction);
 
             // 2. 存事务上下文供业务方异步取回
             SipTransactionRegistry.TransactionContextInfo ctx =
-                    SipTransactionRegistry.createContext(evt, evt.getServerTransaction());
+                    SipTransactionRegistry.createContext(evt, transaction);
 
             // 3. 解析 SDP 并发布事件。rawSdp 同时透传给业务侧，业务方需直接转给 ZLM/SRS 推流时用此参数
             String rawSdp = null;
@@ -82,7 +88,7 @@ public class ServerInviteRequestProcessor extends SipRequestProcessorAbstract {
                     rawSdp, sessionDescription, ctx.getContextKey()));
         } catch (Exception e) {
             log.error("处理INVITE请求异常: evt = {}", evt, e);
-            ResponseCmd.sendResponse(Response.SERVER_INTERNAL_ERROR, "Internal Server Error", evt);
+            ResponseCmd.sendResponse(Response.SERVER_INTERNAL_ERROR, "Internal Server Error", evt, transaction);
         }
     }
 }

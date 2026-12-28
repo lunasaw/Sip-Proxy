@@ -52,7 +52,7 @@ public class PtzPositionMessageHandler extends MessageServerHandlerAbstract {
             log.warn("解析 PTZ 精确状态查询应答失败: deviceId={}", userId);
             return;
         }
-        publisher.publishEvent(new ServerQueryResponseEvent(this, userId, null, response));
+        publisher.publishEvent(new ServerQueryResponseEvent(this, userId, response.getSn(), response));
     }
 
     @Override

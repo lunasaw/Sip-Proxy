@@ -11,6 +11,7 @@ import io.github.lunasaw.gb28181.common.entity.notify.UploadSnapShotFinishedNoti
 import io.github.lunasaw.gb28181.common.entity.notify.VideoUploadNotify;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackListResponse;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackResponse;
+import io.github.lunasaw.gb28181.common.entity.response.DeviceCommandResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigDownloadResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceInfo;
@@ -81,7 +82,9 @@ public class ServerListenerAdapter {
     public void on(ServerQueryResponseEvent e) {
         Object p = e.getPayload();
         for (DeviceResponseListener l : safe(responseListeners)) {
-            if (p instanceof DeviceResponse catalog) {
+            if (p instanceof DeviceCommandResponse response) {
+                l.onDeviceCommandResponse(e.getDeviceId(), response);
+            } else if (p instanceof DeviceResponse catalog) {
                 l.onCatalogResponse(e.getDeviceId(), e.getSn(), catalog);
             } else if (p instanceof DeviceInfo info) {
                 l.onDeviceInfoResponse(e.getDeviceId(), e.getSn(), info);

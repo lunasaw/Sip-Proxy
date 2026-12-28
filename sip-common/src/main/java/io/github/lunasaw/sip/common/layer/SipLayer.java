@@ -87,6 +87,18 @@ public class SipLayer implements InitializingBean {
         return tcpProviders.find(ip, port);
     }
 
+    /**
+     * 按注册监听点校验 TCP 与 UDP 是否绑定同一地址端口，避免混用同一 SIP 栈的不同本地端点。
+     * @param tcp TCP 发送端
+     * @param udp UDP 发送端
+     * @param port 本地监听端口
+     * @return 两端均登记在同一地址端口时为 true
+     */
+    public static boolean sameListeningEndpoint(SipProviderImpl tcp, SipProviderImpl udp, int port) {
+        String address = tcpProviders.boundAddress(tcp, port);
+        return address != null && address.equals(udpProviders.boundAddress(udp, port));
+    }
+
     public static String getMonitorIp() {
         return monitorIpList.get(0);
     }

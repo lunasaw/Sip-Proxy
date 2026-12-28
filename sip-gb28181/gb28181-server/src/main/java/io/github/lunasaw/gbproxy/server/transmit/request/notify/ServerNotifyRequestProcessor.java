@@ -1,5 +1,6 @@
 package io.github.lunasaw.gbproxy.server.transmit.request.notify;
 
+import io.github.lunasaw.gbproxy.server.transmit.request.message.ServerMessageRequestProcessor;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import javax.sip.RequestEvent;
@@ -29,6 +30,15 @@ public class ServerNotifyRequestProcessor extends SipMessageRequestProcessorAbst
 
     @Autowired
     private ServerDeviceSupplier deviceSupplier;
+
+    @Autowired
+    private ServerMessageRequestProcessor messages;
+
+    @Override
+    public java.util.function.Consumer<javax.sip.ServerTransaction> prepare(RequestEvent event) {
+        // Snapshot the bytes and the original TCP registration proof at ingress, just like MESSAGE.
+        return messages.prepare(event);
+    }
 
     @Override
     public void process(RequestEvent evt) {

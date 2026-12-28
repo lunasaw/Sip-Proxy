@@ -3,6 +3,7 @@ package io.github.lunasaw.gbproxy.server.entity;
 import io.github.lunasaw.gb28181.common.entity.enums.ManufacturerEnum;
 import io.github.lunasaw.gb28181.common.entity.enums.StreamModeEnum;
 import io.github.lunasaw.gb28181.common.entity.utils.GbUtil;
+import io.github.lunasaw.sip.common.entity.ToDevice;
 import lombok.Data;
 
 /**
@@ -121,6 +122,18 @@ public class InviteRequest {
      */
     public String getContentWithSdp() {
         return InviteEntity.getInvitePlayBody(seniorSdp, streamModeEnum, userId, sdpIp, mediaPort, ssrc).toString();
+    }
+
+    /**
+     * 绑定初始视频 INVITE 的 Subject、SSRC 和远端对话信息。
+     * @param target 本次请求独享的目标设备
+     * @param platformId 发起方平台编码
+     */
+    public void prepareVideo(ToDevice target, String platformId) {
+        ssrc = GbUtil.mediaSsrc(platformId, startTime != null);
+        target.setSubject(getSubject(platformId));
+        target.setStreamMode(streamModeEnum.name());
+        target.setToTag(null);
     }
 
     /**

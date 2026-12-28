@@ -73,6 +73,8 @@ public class Gb28181SemanticInterpreter {
             target.setTransport(TransportEnum.fromProtoToken(m.getProtocol()));
             target.setPort(m.getMediaPort());
             // a=setup: active|passive (RFC 4145, GB28181 TCP 模式)
+            String speed = md.getAttribute("downloadspeed");
+            target.setDownloadSpeed(speed == null ? sd.getAttribute("downloadspeed") : speed);
             String setupVal = md.getAttribute("setup");
             if (setupVal != null) {
                 target.setTcpSetup(setupVal);

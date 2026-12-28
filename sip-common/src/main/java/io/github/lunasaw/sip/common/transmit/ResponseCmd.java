@@ -42,6 +42,17 @@ public class ResponseCmd {
     public static class SipResponseBuilder {
         private final int statusCode;
         private String phrase;
+        private String toTag;
+
+        /**
+         * 在建立订阅对话时显式指定响应 To 标签，以便后续 NOTIFY 复用。
+         * @param tag 本端标签
+         * @return 当前构建器
+         */
+        public SipResponseBuilder toTag(String tag) {
+            this.toTag = tag;
+            return this;
+        }
         private String content;
         private ContentTypeHeader contentTypeHeader;
         private List<Header> headers = new ArrayList<>();
@@ -177,6 +188,13 @@ public class ResponseCmd {
                 Assert.notNull(request, "请求不能为null");
 
                 Response response = SipRequestUtils.createResponse(statusCode, request);
+                if (toTag != null) {
+                    var to = (ToHeader) response.getHeader(ToHeader.NAME);
+                    if (to.getTag() != null && !toTag.equals(to.getTag())) {
+                        throw new IllegalArgumentException("Mismatched dialog tag");
+                    }
+                    to.setTag(toTag);
+                }
 
                 if (StringUtils.isNotBlank(phrase)) {
                     response.setReasonPhrase(phrase);

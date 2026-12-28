@@ -69,6 +69,17 @@ class Gb28181SdpParserTest {
     }
 
     @Test
+    void keepsTheCompactArchiveUriInsteadOfConvertingItToAUrl() throws SdpParseException {
+        var sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Download\r\nu=34020000001310000001:2\r\n"
+            + "c=IN IP4 127.0.0.1\r\nt=1700000000 1700000060\r\nm=video 12000 RTP/AVP 96\r\na=downloadspeed:4\r\n";
+        var parsed = parser.parse(sdp);
+        assertThat(parsed.getMediaUri()).isEqualTo("34020000001310000001:2");
+        assertThat(parsed.getDownloadSpeed()).isEqualTo("4");
+        org.junit.jupiter.api.Assertions.assertThrows(SdpParseException.class,
+            () -> parser.parse(sdp.replace("u=", "u=34020000001310000001:1\r\nu=")));
+    }
+
+    @Test
     void parse_withoutGbExtensions_stillReturnsGbModel() throws SdpParseException {
         // 纯标准 SDP 也必须能解析（无 y= / f=）
         String sdp = "v=0\r\n" +

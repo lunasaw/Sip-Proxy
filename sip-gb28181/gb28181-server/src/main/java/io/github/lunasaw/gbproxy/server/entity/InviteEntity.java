@@ -3,7 +3,10 @@ package io.github.lunasaw.gbproxy.server.entity;
 import io.github.lunasaw.gb28181.common.entity.enums.InviteSessionNameEnum;
 import io.github.lunasaw.gb28181.common.entity.enums.ManufacturerEnum;
 import io.github.lunasaw.gb28181.common.entity.enums.StreamModeEnum;
-import io.github.lunasaw.sip.common.utils.SipUtils;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoField;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -160,13 +163,12 @@ public class InviteEntity {
         content.append("o=").append(userId).append(" 0 0 IN IP4 ").append(sdpIp).append("\r\n");
         // Session Name
         content.append("s=").append(inviteSessionNameEnum.getType()).append("\r\n");
-        content.append("u=").append(userId).append(":0\r\n");
+        if (!InviteSessionNameEnum.PLAY.equals(inviteSessionNameEnum)) {
+            content.append("u=").append(userId).append(":0\r\n");
+        }
         content.append("c=IN IP4 ").append(sdpIp).append("\r\n");
         if (InviteSessionNameEnum.PLAY_BACK.equals(inviteSessionNameEnum)) {
-            // 将 ISO 8601 时间格式转换为 NTP 时间戳
-            long startTimeNtp = SipUtils.toNtpTimestamp(startTime);
-            long endTimeNtp = SipUtils.toNtpTimestamp(endTime);
-            content.append("t=").append(startTimeNtp).append(" ").append(endTimeNtp).append("\r\n");
+            appendWindow(content, startTime, endTime);
         } else {
             content.append("t=0 0\r\n");
         }
@@ -217,13 +219,15 @@ public class InviteEntity {
             }
         }
 
-        addSsrc(content, ssrc);
-
         if (InviteSessionNameEnum.PLAY.equals(inviteSessionNameEnum)) {
-            addSubStream(content, subStream, manufacturer);
+            // GB/T 28181—2022 附录 G 默认使用标准码流编号。仅显式指定厂商时添加对应私有属性。
+            if (manufacturer == null) {
+                content.append("a=streamnumber:").append(Boolean.TRUE.equals(subStream) ? 1 : 0).append("\r\n");
+            } else {
+                addSubStream(content, Boolean.TRUE.equals(subStream), manufacturer);
+            }
         }
-
-        return content;
+        return addSsrc(content, ssrc);
     }
 
     /**
@@ -287,15 +291,52 @@ public class InviteEntity {
     public static StringBuffer getInviteDownloadBody(StreamModeEnum streamModeEnum, String userId,
                                                       String sdpIp, Integer mediaPort, String ssrc,
                                                       String startTime, String endTime, Integer downloadSpeed) {
+        return getArchiveBody(InviteSessionNameEnum.DOWNLOAD, streamModeEnum, userId, sdpIp, mediaPort,
+            ssrc, startTime, endTime, 0, downloadSpeed);
+    }
+
+    private static long unixSecond(String iso) {
+        var parsed = DateTimeFormatter.ISO_DATE_TIME.parse(iso);
+        return parsed.isSupported(ChronoField.INSTANT_SECONDS)
+            ? parsed.getLong(ChronoField.INSTANT_SECONDS) : LocalDateTime.from(parsed).toEpochSecond(ZoneOffset.UTC);
+    }
+
+    private static void appendWindow(StringBuffer content, String start, String end) {
+        long a = unixSecond(start);
+        long b = unixSecond(end);
+        if (a <= 0 || b <= a) throw new IllegalArgumentException("Invalid media time range");
+        content.append("t=").append(a).append(" ").append(b).append("\r\n");
+    }
+
+    /**
+     * 文件回放或下载使用本通道的简捷 URI，按 GB/T 28181 附录 G 写入 UNIX 秒。
+     * @param purpose PLAY_BACK 或 DOWNLOAD
+     * @param streamModeEnum 传输模式
+     * @param userId 通道
+     * @param sdpIp 本端收流地址
+     * @param mediaPort 本端收流端口
+     * @param ssrc 会话标识
+     * @param startTime 开始时刻
+     * @param endTime 结束时刻
+     * @param recordType 0 全部，1 手动，2 报警，3 定时
+     * @param downloadSpeed 下载倍速，回放不填
+     * @return SDP 报文
+     */
+    public static StringBuffer getArchiveBody(InviteSessionNameEnum purpose, StreamModeEnum streamModeEnum,
+        String userId, String sdpIp, Integer mediaPort, String ssrc, String startTime, String endTime,
+        int recordType, Integer downloadSpeed) {
+        if (purpose != InviteSessionNameEnum.DOWNLOAD && purpose != InviteSessionNameEnum.PLAY_BACK
+            || recordType < 0 || recordType > 3
+            || downloadSpeed != null && (purpose != InviteSessionNameEnum.DOWNLOAD || downloadSpeed <= 0)) {
+            throw new IllegalArgumentException("Invalid archive request");
+        }
         StringBuffer content = new StringBuffer(200);
         content.append("v=0\r\n");
         content.append("o=").append(userId).append(" 0 0 IN IP4 ").append(sdpIp).append("\r\n");
-        content.append("s=").append(InviteSessionNameEnum.DOWNLOAD.getType()).append("\r\n");
-        content.append("u=").append(userId).append(":3\r\n");
+        content.append("s=").append(purpose.getType()).append("\r\n");
+        content.append("u=").append(userId).append(':').append(recordType).append("\r\n");
         content.append("c=IN IP4 ").append(sdpIp).append("\r\n");
-        long startNtp = io.github.lunasaw.sip.common.utils.SipUtils.toNtpTimestamp(startTime);
-        long endNtp = io.github.lunasaw.sip.common.utils.SipUtils.toNtpTimestamp(endTime);
-        content.append("t=").append(startNtp).append(" ").append(endNtp).append("\r\n");
+        appendWindow(content, startTime, endTime);
         if (StreamModeEnum.TCP_PASSIVE.equals(streamModeEnum)) {
             content.append("m=video ").append(mediaPort).append(" TCP/RTP/AVP 96 97 98 99\r\n");
         } else if (StreamModeEnum.TCP_ACTIVE.equals(streamModeEnum)) {
@@ -461,7 +502,15 @@ public class InviteEntity {
         return content.toString();
     }
 
+    /** @return 使用新序列号的回放终止请求 */
+    public static String playTeardown() {
+        return "TEARDOWN RTSP/1.0\r\nCSeq: " + getInfoCseq() + "\r\n\r\n";
+    }
+
+    // 同一回放会话的后续指令必须使用递增的 MANSRTSP 序列号。
+    private static final java.util.concurrent.atomic.AtomicInteger INFO_CSEQ = new java.util.concurrent.atomic.AtomicInteger();
+
     private static int getInfoCseq() {
-        return (int) ((Math.random() * 9 + 1) * Math.pow(10, 8));
+        return INFO_CSEQ.updateAndGet(value -> value == Integer.MAX_VALUE ? 1 : value + 1);
     }
 }

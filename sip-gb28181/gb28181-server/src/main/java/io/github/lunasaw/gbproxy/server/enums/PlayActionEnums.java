@@ -14,7 +14,8 @@ public enum PlayActionEnums {
     PLAY_RESUME("playResume", "回放暂停", null),
     PLAY_RANGE("playRange", "回放Seek", ""),
     PLAY_SPEED("playSpeed", "倍速回放", 1.0),
-    PLAY_NOW("playNow", "继续回放", null);
+    PLAY_NOW("playNow", "继续回放", null),
+    PLAY_TEARDOWN("playTeardown", "结束回放", null);
 
     /** 操作类型标识 */
     private final String type;
@@ -56,6 +57,8 @@ public enum PlayActionEnums {
             return InviteEntity.playSpeed((Double) data);
         } else if (PLAY_NOW.equals(this)) {
             return InviteEntity.playNow();
+        } else if (PLAY_TEARDOWN.equals(this)) {
+            return InviteEntity.playTeardown();
         }
         return null;
     }

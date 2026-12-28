@@ -17,6 +17,9 @@ public class FromDevice extends Device {
      */
     private String fromTag;
 
+    /** REGISTER 认证用户名，与本端国标编码不同时单独指定。 */
+    private String authenticationUsername;
+
     /**
      * 发送设备标识 类似浏览器User-Agent
      */

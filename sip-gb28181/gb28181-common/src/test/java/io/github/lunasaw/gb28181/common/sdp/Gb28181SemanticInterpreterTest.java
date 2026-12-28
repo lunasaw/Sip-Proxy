@@ -13,8 +13,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class Gb28181SemanticInterpreterTest {
 
+    @Test
+    void canonicalPlaybackOnTheWireAndAcceptHistoricalSpelling() {
+        assertThat(InviteSessionNameEnum.PLAY_BACK.getType()).isEqualTo("Playback");
+        assertThat(InviteSessionNameEnum.isValid("PlayBack")).isTrue();
+        assertThat(InviteSessionNameEnum.isValid("Playback")).isTrue();
+    }
+
     private final Rfc4566SdpParser baseParser = new Rfc4566SdpParser();
     private final Gb28181SemanticInterpreter interpreter = new Gb28181SemanticInterpreter();
+
+    @Test
+    void retainsDownloadSpeedOnTheSelectedVideoMedia() throws SdpParseException {
+        var gb = parseGb("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Download\r\n"
+            + "c=IN IP4 127.0.0.1\r\nt=1700000000 1700000060\r\nm=video 26000 RTP/AVP 96\r\na=downloadspeed:2\r\n");
+        interpreter.interpret(gb);
+        assertThat(gb.getSessionType()).isEqualTo(InviteSessionNameEnum.DOWNLOAD);
+        assertThat(gb.getDownloadSpeed()).isEqualTo("2");
+    }
 
     @Test
     void interpret_playUdp_setsSessionTypeAndTransport() throws SdpParseException {

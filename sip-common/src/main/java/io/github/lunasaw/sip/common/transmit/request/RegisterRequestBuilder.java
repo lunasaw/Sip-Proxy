@@ -5,11 +5,16 @@ import java.util.UUID;
 
 import javax.sip.address.URI;
 import javax.sip.header.AuthorizationHeader;
+import javax.sip.header.CSeqHeader;
 import javax.sip.header.ContactHeader;
+import javax.sip.header.ViaHeader;
 import javax.sip.header.ExpiresHeader;
 import javax.sip.header.UserAgentHeader;
 import javax.sip.header.WWWAuthenticateHeader;
 import javax.sip.message.Request;
+import javax.sip.InvalidArgumentException;
+
+import org.apache.commons.lang3.StringUtils;
 
 import io.github.lunasaw.sip.common.config.SipCommonProperties;
 import io.github.lunasaw.sip.common.entity.FromDevice;
@@ -62,10 +67,25 @@ public class RegisterRequestBuilder extends AbstractSipRequestBuilder {
      */
     public Request buildRegisterRequestWithAuth(FromDevice fromDevice, ToDevice toDevice, String callId, Integer expires, WWWAuthenticateHeader www) {
         Request registerRequest = buildRegisterRequest(fromDevice, toDevice, expires, callId);
-        URI requestURI = registerRequest.getRequestURI();
+        String username = StringUtils.defaultIfBlank(fromDevice.getAuthenticationUsername(), fromDevice.getUserId());
+        return authorize(registerRequest, username, toDevice.getPassword(), www);
+    }
 
-        String userId = toDevice.getUserId();
-        String password = toDevice.getPassword();
+    Request buildRetry(Request original, String username, String password, WWWAuthenticateHeader www) {
+        // 保留 Request-URI、From/To、Contact、Call-ID、传输和 Expires（包括注销的 0）。
+        Request retry = (Request) original.clone();
+        try {
+            CSeqHeader cseq = (CSeqHeader) retry.getHeader(CSeqHeader.NAME);
+            cseq.setSeqNumber(cseq.getSeqNumber() + 1);
+            ((ViaHeader) retry.getHeader(ViaHeader.NAME)).setBranch("z9hG4bK" + SipRequestUtils.getNewViaTag());
+        } catch (InvalidArgumentException | ParseException e) {
+            throw new IllegalArgumentException("无法构造 REGISTER 认证事务", e);
+        }
+        return authorize(retry, username, password, www);
+    }
+
+    private Request authorize(Request registerRequest, String userId, String password, WWWAuthenticateHeader www) {
+        URI requestURI = registerRequest.getRequestURI();
 
         // GBT-28181-2022 §8.3：摘要算法按 WWW-Authenticate 头中 algorithm 参数选择，
         // 缺省为 MD5（RFC 3261），SM3 时走国密路径。
@@ -74,8 +94,7 @@ public class RegisterRequestBuilder extends AbstractSipRequestBuilder {
         if (www == null) {
             try {
                 AuthorizationHeader authorizationHeader = SipRequestUtils.createAuthorizationHeader("Digest");
-                String username = fromDevice.getUserId();
-                authorizationHeader.setUsername(username);
+                authorizationHeader.setUsername(userId);
                 authorizationHeader.setURI(requestURI);
                 authorizationHeader.setAlgorithm(algorithm);
                 registerRequest.addHeader(authorizationHeader);
@@ -161,6 +180,8 @@ public class RegisterRequestBuilder extends AbstractSipRequestBuilder {
 
     @Override
     protected void customizeRequest(Request request, FromDevice fromDevice, ToDevice toDevice, SipMessage sipMessage) {
+        requestSymmetricResponse(request);
+
         // 添加User-Agent头部
         UserAgentHeader userAgentHeader = SipRequestUtils.createUserAgentHeader(fromDevice.getAgent());
         request.addHeader(userAgentHeader);

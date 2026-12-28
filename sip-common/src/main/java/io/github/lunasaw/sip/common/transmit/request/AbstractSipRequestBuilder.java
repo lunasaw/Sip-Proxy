@@ -27,6 +27,18 @@ import io.github.lunasaw.sip.common.utils.SipRequestUtils;
  */
 public abstract class AbstractSipRequestBuilder {
 
+    /** 跨 NAT 时由对端按收到数据报的实际来源端口响应。 */
+    protected static void requestSymmetricResponse(Request request) {
+        ViaHeader via = (ViaHeader) request.getHeader(ViaHeader.NAME);
+        if ("UDP".equalsIgnoreCase(via.getTransport())) {
+            try {
+                via.setRPort();
+            } catch (javax.sip.InvalidArgumentException e) {
+                throw new IllegalArgumentException("无法设置 UDP rport", e);
+            }
+        }
+    }
+
     /**
      * 构建SIP请求的模板方法
      *

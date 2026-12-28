@@ -40,9 +40,31 @@ public class DeviceOtherUpdateNotify extends DeviceBase {
     @XmlElement(name = "SumNum")
     private int sumNum;
 
-    @XmlElement(name = "Item")
-    @XmlElementWrapper(name = "DeviceList")
+    @XmlTransient
     private List<OtherItem> deviceItemList;
+
+    // SumNum 为本次查询总数，Num 始终按当前分包中的实际条目数生成。
+    @XmlElement(name = "DeviceList")
+    private Items getWireItems() {
+        if (deviceItemList == null) return null;
+        Items batch = new Items();
+        batch.items = deviceItemList;
+        batch.num = deviceItemList.size();
+        return batch;
+    }
+
+    private void setWireItems(Items batch) {
+        deviceItemList = batch == null ? null : batch.items;
+    }
+
+    @XmlType(name = "DeviceOtherUpdateNotifyItems")
+    @XmlAccessorType(XmlAccessType.FIELD)
+    private static final class Items {
+        @XmlAttribute(name = "Num")
+        private int num;
+        @XmlElement(name = "Item")
+        private List<OtherItem> items = new java.util.ArrayList<>();
+    }
 
     @Getter
     @Setter

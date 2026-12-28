@@ -27,8 +27,18 @@ public class DeviceMobileQuery extends XmlBean {
     @XmlElement(name = "DeviceID")
     public String deviceId;
 
+    @XmlElement(name = "Interval")
+    private String interval;
+
+    // 兼容早期版本的小写字段，发送时只使用国标字段名。
     @XmlElement(name = "interval")
-    private String Interval;
+    private void setLegacyInterval(String value) {
+        if (interval == null) interval = value;
+    }
+
+    private String getLegacyInterval() {
+        return null;
+    }
 
     public DeviceMobileQuery() {
     }

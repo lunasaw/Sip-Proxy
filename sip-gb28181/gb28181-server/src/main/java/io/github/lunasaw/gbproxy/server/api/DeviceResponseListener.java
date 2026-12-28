@@ -4,6 +4,7 @@ import io.github.lunasaw.gb28181.common.history.AlarmHistory;
 import io.github.lunasaw.gb28181.common.entity.notify.DeviceOtherUpdateNotify;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackListResponse;
 import io.github.lunasaw.gb28181.common.entity.response.CruiseTrackResponse;
+import io.github.lunasaw.gb28181.common.entity.response.DeviceCommandResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigDownloadResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceConfigResponse;
 import io.github.lunasaw.gb28181.common.entity.response.DeviceInfo;
@@ -23,6 +24,8 @@ import io.github.lunasaw.gb28181.common.entity.response.SDCardStatusResponse;
  * @author luna
  */
 public interface DeviceResponseListener {
+    /** Control/Broadcast receipts and one-shot MobilePosition/Alarm query results. */
+    default void onDeviceCommandResponse(String deviceId, DeviceCommandResponse response) {}
 
     /** Complete, correlated historical result, including an explicit empty list. Never a live alarm. */
     default void onAlarmHistoryResponse(String deviceId, AlarmHistory.Result result) {}

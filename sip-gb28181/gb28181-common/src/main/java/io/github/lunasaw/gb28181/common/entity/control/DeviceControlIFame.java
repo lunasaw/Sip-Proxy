@@ -19,12 +19,21 @@ import lombok.*;
 public class DeviceControlIFame extends DeviceControlBase {
 
 
-    @XmlElement(name = "IFameCmd")
+    @XmlElement(name = "IFrameCmd")
     public String iFameCmd;
+
+    @XmlElement(name = "IFameCmd")
+    private void setLegacyFrame(String value) {
+        if (iFameCmd == null) iFameCmd = value;
+    }
+
+    private String getLegacyFrame() {
+        return null;
+    }
 
     public DeviceControlIFame(String cmdType, String sn, String deviceId) {
         super(cmdType, sn, deviceId);
-        this.setControlType("IFameCmd");
+        this.setControlType("IFrameCmd");
     }
 
 

@@ -4,7 +4,7 @@ import io.github.lunasaw.gb28181.common.entity.base.DeviceBase;
 import lombok.Getter;
 import lombok.Setter;
 
-import jakarta.xml.bind.annotation.XmlElement;
+import jakarta.xml.bind.annotation.XmlTransient;
 
 /**
  * @author luna
@@ -13,7 +13,8 @@ import jakarta.xml.bind.annotation.XmlElement;
 @Setter
 public abstract class DeviceControlBase extends DeviceBase {
 
-    @XmlElement(name = "ControlType")
+    // 仅供 Java 侧路由使用，国标报文以具体控制元素表示动作。
+    @XmlTransient
     private String controlType;
 
     public DeviceControlBase() {

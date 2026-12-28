@@ -8,7 +8,6 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 
 import io.github.lunasaw.gb28181.common.entity.base.DeviceBase;
 import lombok.Getter;
-import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
@@ -26,14 +25,13 @@ import lombok.Setter;
  */
 @Getter
 @Setter
-@NoArgsConstructor
 @XmlRootElement(name = "Response")
 @XmlAccessorType(XmlAccessType.FIELD)
 public class DeviceStatus extends DeviceBase {
 
-
-    @XmlElement(name = "CmdType")
-    private String cmdType = CmdTypeEnum.DEVICE_STATUS.getType();
+    public DeviceStatus() {
+        setCmdType(CmdTypeEnum.DEVICE_STATUS.getType());
+    }
 
     /**
      * OK
