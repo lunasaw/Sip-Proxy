@@ -1,6 +1,7 @@
 package io.github.lunasaw.sip.common.transmit;
 
 import gov.nist.javax.sip.SipProviderImpl;
+import gov.nist.javax.sip.stack.SIPDialog;
 import io.github.lunasaw.sip.common.config.SipCommonContextHolder;
 import io.github.lunasaw.sip.common.constant.Constant;
 import io.github.lunasaw.sip.common.layer.SipLayer;
@@ -223,14 +224,26 @@ public class SipMessageTransmitter {
      * 调用方负责在发送后处理返回的 Dialog（如注册到 {@link DialogRegistry}）。
      *
      * <p>用于需要后续 dialog 内消息的方法（INVITE / SUBSCRIBE），也用于初始 REGISTER
-     * 以便挑战处理读取原始 Expires。MESSAGE / NOTIFY 等其他无 dialog 语义的请求继续用 {@link #transmitMessage} 无状态发送，避免 Timer F
-     * 重传与现有重试逻辑冲突。
+     * 以便挑战处理读取原始 Expires。订阅内的 NOTIFY 使用原 Dialog 发送，普通 MESSAGE 继续使用
+     * {@link #transmitMessage}，避免与现有重试逻辑冲突。
      *
      * @param ip      目标 IP
      * @param request 请求
      * @return 创建的 Dialog（INVITE / SUBSCRIBE 时非 null）
      */
     public static Dialog transmitStateful(String ip, Request request) {
+        return transmitStateful(ip, request, null);
+    }
+
+    /**
+     * 在发送前将本地上下文绑定到事务，响应可直接取回，不写入 SIP 报文。
+     *
+     * @param ip 本端 IP
+     * @param request 待发送请求
+     * @param transactionData 仅在该事务存活期间使用的上下文
+     * @return 事务对应的对话，非对话请求可为空
+     */
+    public static Dialog transmitStateful(String ip, Request request, Object transactionData) {
         preprocessMessage(request);
         String transport = getTransport(request);
         try {
@@ -242,12 +255,44 @@ public class SipMessageTransmitter {
                 return null;
             }
             ClientTransaction ct = provider.getNewClientTransaction(request);
-            ct.sendRequest();
+            if (transactionData != null) ct.setApplicationData(transactionData);
+            // NIST 在开启自动对话管理时拒绝直接发送已关联订阅对话的 NOTIFY。
+            if (Request.NOTIFY.equals(request.getMethod()) && ct.getDialog() != null
+                && provider.isAutomaticDialogSupportEnabled()) {
+                Dialog dialog = ct.getDialog();
+                if (dialog instanceof SIPDialog) {
+                    rebindNotificationProvider((SIPDialog)dialog, provider, transport);
+                }
+                dialog.sendRequest(ct);
+            } else {
+                ct.sendRequest();
+            }
             return ct.getDialog();
         } catch (SipException e) {
             log.error("有状态发送 SIP 消息失败", e);
             throw new RuntimeException("有状态发送 SIP 消息失败", e);
         }
+    }
+
+    // NIST 将首个 SUBSCRIBE 的 provider 固定在对话中，续订切换传输后旧 provider 没有对应的监听点。
+    // 只允许同一协议栈、同一本地地址端口的两种传输互换，不能把别的监听端口的对话转给当前端口。
+    private static void rebindNotificationProvider(SIPDialog dialog, SipProviderImpl selected, String transport)
+        throws SipException {
+        SipProviderImpl current = dialog.getSipProvider();
+        if (current == selected) return;
+        if (current == null || current.getSipStack() != selected.getSipStack()) {
+            throw new SipException("NOTIFY dialog belongs to another SIP stack");
+        }
+        String previous = Constant.TCP.equalsIgnoreCase(transport) ? Constant.UDP : Constant.TCP;
+        var before = current.getListeningPoint(previous);
+        var after = selected.getListeningPoint(transport);
+        // 通配监听时，NIST 的 UDP 与 TCP messageProcessor 可能报告不同的本地地址。
+        boolean tcp = Constant.TCP.equalsIgnoreCase(transport);
+        if (before == null || after == null || before.getPort() != after.getPort()
+            || !SipLayer.sameListeningEndpoint(tcp ? selected : current, tcp ? current : selected, after.getPort())) {
+            throw new SipException("NOTIFY dialog belongs to another listening endpoint");
+        }
+        dialog.setSipProvider(selected);
     }
 
     /**

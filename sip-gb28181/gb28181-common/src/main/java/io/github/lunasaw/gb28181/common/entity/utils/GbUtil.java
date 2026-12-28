@@ -8,6 +8,21 @@ import org.springframework.util.StringUtils;
  */
 public class GbUtil {
 
+    private static final java.util.concurrent.atomic.AtomicInteger MEDIA_SEQUENCE =
+        new java.util.concurrent.atomic.AtomicInteger(java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 10_000));
+
+    /**
+     * 视频会话的十进制 SSRC。第 1 位为历史标志，中间五位来自发起方平台域，后四位循环分配。
+     * @param domainId 本端国标平台编号
+     * @param history 回放或下载
+     * @return 保留前导零的十位 SSRC
+     */
+    public static String mediaSsrc(String domainId, boolean history) {
+        String domain = domainId != null && domainId.matches("[0-9]{8,20}") ? domainId.substring(3, 8) : "00000";
+        int suffix = MEDIA_SEQUENCE.updateAndGet(n -> n >= 9_999 ? 1 : n + 1);
+        return String.format(java.util.Locale.ROOT, "%s%s%04d", history ? "1" : "0", domain, suffix);
+    }
+
     public static String generateGbCode(Long id) {
         return generateGbCode("127.0.0.1", id);
     }

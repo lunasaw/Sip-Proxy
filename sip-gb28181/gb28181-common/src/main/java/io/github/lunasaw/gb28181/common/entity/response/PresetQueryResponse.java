@@ -16,6 +16,7 @@ import java.util.List;
  *   <CmdType>PresetQuery</CmdType>
  *   <SN>123</SN>
  *   <DeviceID>34020000001320000001</DeviceID>
+ *   <SumNum>2</SumNum>
  *   <PresetList Num="2">
  *     <Item>
  *       <PresetID>1</PresetID>
@@ -34,6 +35,7 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @XmlRootElement(name = "Response")
+@XmlType(propOrder = {"cmdType", "sn", "deviceId", "sumNum", "presetList"})
 @XmlAccessorType(XmlAccessType.FIELD)
 public class PresetQueryResponse extends XmlBean {
     @XmlElement(name = "CmdType")
@@ -44,6 +46,19 @@ public class PresetQueryResponse extends XmlBean {
 
     @XmlElement(name = "DeviceID")
     private String deviceId;
+
+    /** Total over all pages. Preserve it when parsing devices that page their response. */
+    @XmlTransient
+    private Integer sumNum;
+
+    @XmlElement(name = "SumNum")
+    public Integer getSumNum() {
+        return sumNum != null || presetList == null ? sumNum : presetList.getNum();
+    }
+
+    public PresetQueryResponse(String sn, String deviceId, PresetList list) {
+        this(sn, deviceId, list == null ? null : list.getNum(), list);
+    }
 
     @XmlElement(name = "PresetList")
     private PresetList presetList;

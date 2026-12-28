@@ -28,7 +28,7 @@ public class InviteRequestStrategy extends AbstractSipRequestStrategy {
 
     @Override
     protected Request buildRequest(FromDevice fromDevice, ToDevice toDevice, String content, String callId) {
-        return SipRequestBuilderFactory.createInviteRequest(fromDevice, toDevice, content, null, callId);
+        return SipRequestBuilderFactory.createInviteRequest(fromDevice, toDevice, content, toDevice.getSubject(), callId);
     }
 
     @Override

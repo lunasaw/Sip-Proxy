@@ -30,7 +30,7 @@ public class GbSessionDescription extends SdpSessionDescription {
     /** 顶级扩展行 f= 取值（媒体参数原文，附录 G "f 字段"；阶段二补充内部 9 段结构化解析） */
     private String mediaParam;
 
-    /** s= 字段语义（Play / PlayBack / Talk / Download，附录 G "s 字段"） */
+    /** s= 字段语义（Play / Playback / Talk / Download，附录 G "s 字段"） */
     private InviteSessionNameEnum sessionType;
 
     /** m= 字段传输方式（UDP / TCP，附录 G "m 字段"） */
@@ -48,6 +48,12 @@ public class GbSessionDescription extends SdpSessionDescription {
      * {@code null} — UDP 或未携带 a=setup:。
      */
     private String tcpSetup;
+
+    /** GB 文件下载请求的 a=downloadspeed 原值，缺省时为空。 */
+    private String downloadSpeed;
+
+    /** u= 简捷文件 URI 不是 URL，保留值供通道映射时核对文件类型。 */
+    private String mediaUri;
 
     public GbSessionDescription(SessionDescription sessionDescription) {
         super(sessionDescription);

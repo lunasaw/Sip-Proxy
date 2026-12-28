@@ -54,7 +54,13 @@ public final class SubscribeRegistry {
     }
 
     /** 仅供单元测试使用，清空注册表。 */
+    static void remove(String deviceId, String peer, String callId) {
+        SUBSCRIBES.computeIfPresent(deviceId, (key, info) -> peer.equals(info.getId())
+            && info.getRequest() != null && callId.equals(info.getRequest().getCallId().getCallId()) ? null : info);
+    }
+
     static void clear() {
+        SubscriptionDialogs.clear();
         SUBSCRIBES.clear();
     }
 }

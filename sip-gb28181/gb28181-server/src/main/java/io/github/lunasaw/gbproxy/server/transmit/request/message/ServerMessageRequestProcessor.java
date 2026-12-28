@@ -5,6 +5,7 @@ import io.github.lunasaw.gbproxy.server.api.ingress.GbAlarmReceipt;
 import io.github.lunasaw.gbproxy.server.ingress.GbIngressRegistry;
 import io.github.lunasaw.sip.common.entity.FromDevice;
 import io.github.lunasaw.sip.common.service.ServerDeviceSupplier;
+import io.github.lunasaw.sip.common.service.ServerMessageRequestInterceptor;
 import io.github.lunasaw.sip.common.transmit.event.message.SipMessageRequestProcessorAbstract;
 import lombok.Getter;
 import lombok.Setter;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Component;
 import javax.sip.RequestEvent;
 import javax.sip.ServerTransaction;
 import java.util.function.Consumer;
+import java.util.List;
 
 /**
  * Server模块MESSAGE请求处理器
@@ -36,6 +38,9 @@ public class ServerMessageRequestProcessor extends SipMessageRequestProcessorAbs
 
     @Autowired
     private GbIngressRegistry ingress;
+
+    @Autowired(required = false)
+    private List<ServerMessageRequestInterceptor> requestInterceptors = List.of();
 
     @Override
     public Consumer<ServerTransaction> prepare(RequestEvent evt) {
@@ -62,6 +67,10 @@ public class ServerMessageRequestProcessor extends SipMessageRequestProcessorAbs
 
     private void process(RequestEvent evt, ServerTransaction serverTransaction, byte[] body, GbAlarmReceipt receipt) {
         try {
+            if (serverDeviceSupplier.isClientRequest(evt)) return;
+            for (ServerMessageRequestInterceptor interceptor : requestInterceptors) {
+                if (interceptor != null && interceptor.intercept(evt, serverTransaction, body)) return;
+            }
             if (!serverDeviceSupplier.checkDevice(evt)) {
                 log.warn("MESSAGE请求权限验证失败");
                 return;

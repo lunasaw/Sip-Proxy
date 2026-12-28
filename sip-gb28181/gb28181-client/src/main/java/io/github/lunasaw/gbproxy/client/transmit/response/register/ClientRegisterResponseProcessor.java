@@ -1,6 +1,5 @@
 package io.github.lunasaw.gbproxy.client.transmit.response.register;
 
-import gov.nist.javax.sip.ResponseEventExt;
 import gov.nist.javax.sip.message.SIPResponse;
 import io.github.lunasaw.gbproxy.client.eventbus.event.ClientRegisterChallengeEvent;
 import io.github.lunasaw.gbproxy.client.eventbus.event.ClientRegisterFailureEvent;
@@ -14,7 +13,8 @@ import io.github.lunasaw.sip.common.entity.ToDevice;
 import io.github.lunasaw.sip.common.service.ClientDeviceSupplier;
 import io.github.lunasaw.sip.common.service.TimeSyncService;
 import io.github.lunasaw.sip.common.transmit.SipSender;
-import io.github.lunasaw.sip.common.transmit.request.SipRequestBuilderFactory;
+import io.github.lunasaw.sip.common.transmit.SipMessageTransmitter;
+import io.github.lunasaw.sip.common.transmit.request.RegisterAttempt;
 import io.github.lunasaw.sip.common.utils.SipUtils;
 import lombok.Getter;
 import lombok.Setter;
@@ -23,9 +23,13 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import javax.sip.ClientTransaction;
 import javax.sip.ResponseEvent;
 import javax.sip.address.SipURI;
+import javax.sip.header.AuthorizationHeader;
+import javax.sip.header.CSeqHeader;
 import javax.sip.header.CallIdHeader;
+import javax.sip.header.ViaHeader;
 import javax.sip.header.ContactHeader;
 import javax.sip.header.DateHeader;
 import javax.sip.header.ExpiresHeader;
@@ -104,61 +108,37 @@ public class ClientRegisterResponseProcessor extends ClientAbstractSipResponsePr
      * @param callId   呼叫ID
      */
     private void handleUnauthorizedResponse(ResponseEvent evt, String toUserId, String callId) {
+        ClientTransaction tx = evt.getClientTransaction();
+        Request original = tx == null ? null : tx.getRequest();
+        // 迟到、重复或未匹配到本地事务的响应不能触发新的注册。
+        if (original == null || !Request.REGISTER.equals(original.getMethod())
+                || !(original.getHeader(CallIdHeader.NAME) instanceof CallIdHeader id)
+                || !callId.equals(id.getCallId())
+                || !(original.getHeader(CSeqHeader.NAME) instanceof CSeqHeader seq)
+                || !(evt.getResponse().getHeader(CSeqHeader.NAME) instanceof CSeqHeader reply)
+                || !Request.REGISTER.equals(reply.getMethod()) || seq.getSeqNumber() != reply.getSeqNumber()) {
+            return;
+        }
+
+        WWWAuthenticateHeader www = (WWWAuthenticateHeader) evt.getResponse().getHeader(WWWAuthenticateHeader.NAME);
+        if (original.getHeader(AuthorizationHeader.NAME) != null
+                || !(tx.getApplicationData() instanceof RegisterAttempt attempt)
+                || www == null || !"Digest".equalsIgnoreCase(www.getScheme())
+                || StringUtils.isAnyBlank(www.getNonce(), www.getRealm())) {
+            publisher.publishEvent(new ClientRegisterFailureEvent(this, toUserId, Response.UNAUTHORIZED));
+            return;
+        }
+
         try {
-            ResponseEventExt eventExt = (ResponseEventExt) evt;
-            SIPResponse response = (SIPResponse) evt.getResponse();
-
-            // 发布挑战事件
+            Request retry = attempt.respond(original, www);
+            if (retry == null) return;
             publisher.publishEvent(new ClientRegisterChallengeEvent(this, toUserId, callId));
-
-            // 协议层面的重新认证处理
-            processReAuthentication(eventExt, toUserId, callId);
-
-        } catch (Exception e) {
-            log.error("处理未授权响应异常：toUserId = {}, callId = {}", toUserId, callId, e);
+            ViaHeader via = (ViaHeader) original.getHeader(ViaHeader.NAME);
+            SipMessageTransmitter.transmitStateful(via.getHost(), retry);
+        } catch (RuntimeException e) {
+            log.warn("注册认证请求发送失败: callId={}, type={}", callId, e.getClass().getSimpleName());
+            publisher.publishEvent(new ClientRegisterFailureEvent(this, toUserId, Response.UNAUTHORIZED));
         }
-    }
-
-    /**
-     * 处理重新认证
-     *
-     * @param evt      响应事件
-     * @param toUserId 目标用户ID
-     * @param callId   呼叫ID
-     */
-    private void processReAuthentication(ResponseEventExt evt, String toUserId, String callId) {
-        SIPResponse response = (SIPResponse) evt.getResponse();
-        CallIdHeader callIdHeader = response.getCallIdHeader();
-
-        FromDevice fromDevice = deviceSupplier.getClientFromDevice();
-        ToDevice toDevice = deviceSupplier.getToDevice(deviceSupplier.getDevice(toUserId));
-
-        if (fromDevice == null || toDevice == null) {
-            log.error("设备信息获取失败：fromDevice = {}, toDevice = {}", fromDevice, toDevice);
-            return;
-        }
-
-        WWWAuthenticateHeader www = (WWWAuthenticateHeader) response.getHeader(WWWAuthenticateHeader.NAME);
-        if (www == null) {
-            log.error("未找到WWW-Authenticate头");
-            return;
-        }
-
-        int expire = 3600;
-        javax.sip.ClientTransaction clientTransaction = evt.getClientTransaction();
-        if (clientTransaction != null) {
-            Request originalRequest = clientTransaction.getRequest();
-            ExpiresHeader expiresHeader = (ExpiresHeader) originalRequest.getHeader(ExpiresHeader.NAME);
-            if (expiresHeader != null) {
-                expire = expiresHeader.getExpires();
-            }
-        }
-        Request registerRequestWithAuth = SipRequestBuilderFactory.createRegisterRequestWithAuth(
-                fromDevice, toDevice, callIdHeader.getCallId(), expire, www);
-
-        // 发送二次请求
-        SipSender.transmitRequest(fromDevice.getIp(), registerRequestWithAuth);
-        log.info("发送重新认证请求：toUserId = {}, callId = {}", toUserId, callId);
     }
 
     /**
@@ -207,10 +187,14 @@ public class ClientRegisterResponseProcessor extends ClientAbstractSipResponsePr
                     originalToUserId, redirectUserId, redirectHost, redirectPort, callId);
 
             // 直接发起新的 REGISTER（按 RFC 3261 §8.3 应当用新事务，新 callId）
-            Request newRegister = SipRequestBuilderFactory.createRegisterRequest(
-                    fromDevice, newServer, expire,
-                    com.luna.common.text.RandomStrUtil.getValidationCode());
-            SipSender.transmitRequest(fromDevice.getIp(), newRegister);
+            // 仅对与已配置端点一致的上级使用其凭据，不能把原上级凭据转发给重定向目标。
+            ToDevice configured = deviceSupplier.getToDevice(redirectUserId);
+            if (configured != null && redirectHost.equalsIgnoreCase(configured.getIp())
+                    && newServer.getPort() == configured.getPort()) {
+                newServer.setPassword(configured.getPassword());
+                newServer.setTransport(configured.getTransport());
+            }
+            SipSender.doRegisterRequest(fromDevice, newServer, expire);
         } catch (Exception e) {
             log.error("处理注册重定向异常: callId = {}", callId, e);
             publisher.publishEvent(new ClientRegisterFailureEvent(this, originalToUserId, response.getStatusCode()));

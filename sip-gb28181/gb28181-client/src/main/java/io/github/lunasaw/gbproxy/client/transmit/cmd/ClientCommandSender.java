@@ -12,6 +12,7 @@ import io.github.lunasaw.gb28181.common.transmit.cmd.CommandStrategyFactory;
 import io.github.lunasaw.sip.common.entity.FromDevice;
 import io.github.lunasaw.sip.common.entity.ToDevice;
 import io.github.lunasaw.sip.common.subscribe.SubscribeInfo;
+import io.github.lunasaw.gbproxy.client.transmit.request.subscribe.SubscriptionDialogs;
 import io.github.lunasaw.sip.common.transmit.SipSender;
 import io.github.lunasaw.sip.common.transmit.event.Event;
 import lombok.extern.slf4j.Slf4j;
@@ -91,6 +92,53 @@ public class ClientCommandSender implements ApplicationContextAware {
      */
     public String send(CommandContext ctx) {
         return factory.getStrategy(ctx.getRole(), ctx.getCommandType()).execute(ctx);
+    }
+
+    /**
+     * 发送会话内的目录变化，空列表表示初始目录无异常项。
+     * @param from 本端
+     * @param to 订阅方
+     * @param sn 订阅序号
+     * @param events 当前分包
+     * @return 有效订阅的 Call-ID，无有效会话返回 null
+     */
+    public static String sendSubscribedCatalog(FromDevice from, ToDevice to, String sn,
+                                               List<DeviceOtherUpdateNotify.OtherItem> events) {
+        var body = new DeviceOtherUpdateNotify("Catalog", sn, from.getUserId());
+        body.setSumNum(events.size());
+        body.setDeviceItemList(events);
+        return SubscriptionDialogs.notify(from, to, "Catalog", sn, body);
+    }
+
+    /**
+     * 发送订阅建立后的完整目录快照。与目录变更通知使用不同的 XML 类型，
+     * 这样在线通道也会出现在首个 Catalog NOTIFY 中。
+     */
+    public static String sendSubscribedCatalogSnapshot(FromDevice from, ToDevice to, String sn,
+                                                       DeviceResponse catalog) {
+        return SubscriptionDialogs.notify(from, to, "Catalog", sn, catalog);
+    }
+
+    /**
+     * 发送会话内报警通知。
+     * @param from 本端
+     * @param to 订阅方
+     * @param alarm 已映射为上级通道编码的告警
+     * @return 有效订阅的 Call-ID，无有效会话返回 null
+     */
+    public static String sendSubscribedAlarm(FromDevice from, ToDevice to, DeviceAlarmNotify alarm) {
+        return SubscriptionDialogs.notify(from, to, "Alarm", alarm.getSn(), alarm);
+    }
+
+    /**
+     * 发送会话内移动位置通知。
+     * @param from 本端
+     * @param to 订阅方
+     * @param position 已映射为上级通道编码的位置
+     * @return 有效订阅的 Call-ID，无有效会话返回 null
+     */
+    public static String sendSubscribedPosition(FromDevice from, ToDevice to, MobilePositionNotify position) {
+        return SubscriptionDialogs.notify(from, to, "MobilePosition", position.getSn(), position);
     }
 
     private static String send(String commandType, FromDevice from, ToDevice to, Object body) {

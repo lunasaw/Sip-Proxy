@@ -29,6 +29,16 @@ public interface ServerDeviceSupplier extends DeviceSupplier {
     FromDevice getServerFromDevice();
 
     /**
+     * 同一 SIP 栈兼任客户端时，判断该 MESSAGE 是否归客户端独占处理。
+     * 客户端仍需单独校验来源和授权。
+     * @param event 入站请求
+     * @return 服务端处理器应让出该事务时返回 true
+     */
+    default boolean isClientRequest(RequestEvent event) {
+        return false;
+    }
+
+    /**
      * 设置服务端发送方设备信息
      * 用于配置服务端的发送方设备标识
      *

@@ -29,7 +29,7 @@ public class DeviceControlPtz extends DeviceControlBase {
 
     public DeviceControlPtz(String cmdType, String sn, String deviceId) {
         super(cmdType, sn, deviceId);
-        this.setControlType("GuardCmd");
+        this.setControlType("PTZCmd");
     }
 
     @Getter

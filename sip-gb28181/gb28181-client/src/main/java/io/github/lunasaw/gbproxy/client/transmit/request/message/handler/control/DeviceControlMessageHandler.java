@@ -58,6 +58,7 @@ public class DeviceControlMessageHandler extends MessageClientHandlerAbstract {
             new HandlerEntry<>("RecordCmd", DeviceControlRecordCmd.class),
             new HandlerEntry<>("GuardCmd", DeviceControlGuard.class),
             new HandlerEntry<>("AlarmCmd", DeviceControlAlarm.class),
+            new HandlerEntry<>("IFrameCmd", DeviceControlIFame.class),
             new HandlerEntry<>("IFameCmd", DeviceControlIFame.class),
             new HandlerEntry<>("DragZoomIn", DeviceControlDragIn.class),
             new HandlerEntry<>("DragZoomOut", DeviceControlDragOut.class),
@@ -76,7 +77,7 @@ public class DeviceControlMessageHandler extends MessageClientHandlerAbstract {
             for (HandlerEntry<? extends DeviceControlBase> entry : HANDLERS) {
                 if (xmlStr.contains("<" + entry.xmlTag + ">")) {
                     DeviceControlBase cmd = (DeviceControlBase) XmlUtils.parseObj(xmlStr, entry.clazz);
-                    publisher.publishEvent(new ClientControlEvent(this, session.getUserId(), cmd));
+                    publisher.publishEvent(new ClientControlEvent(this, session.getUserId(), session.getSipId(), cmd));
                     return;
                 }
             }

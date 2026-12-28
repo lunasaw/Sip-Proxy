@@ -100,6 +100,66 @@ class SipOutboundPortTest {
     }
 
     @Test
+    void notifyUsesManagedDialogOnlyWhenBound() throws Exception {
+        var provider = bind(WILDCARD, 19061, "TCP");
+        var request = request(19061, "TCP");
+        when(request.getMethod()).thenReturn(Request.NOTIFY);
+        var transaction = mock(ClientTransaction.class);
+        var dialog = mock(javax.sip.Dialog.class);
+        when(provider.getNewClientTransaction(request)).thenReturn(transaction);
+        when(provider.isAutomaticDialogSupportEnabled()).thenReturn(true);
+        when(transaction.getDialog()).thenReturn(dialog);
+        assertThat(SipMessageTransmitter.transmitStateful(LOCAL, request)).isSameAs(dialog);
+        verify(dialog).sendRequest(transaction);
+        verify(transaction, never()).sendRequest();
+        when(transaction.getDialog()).thenReturn(null);
+        SipMessageTransmitter.transmitStateful(LOCAL, request);
+        verify(transaction).sendRequest();
+    }
+
+    @Test
+    void renewedNotifyUsesProviderForNewTransportOnSameListeningEndpoint() throws Exception {
+        var next = bind(WILDCARD, 19061, "TCP");
+        var previous = SipLayer.getUdpSipProvider(LOCAL, 19061);
+        var request = request(19061, "TCP");
+        when(request.getMethod()).thenReturn(Request.NOTIFY);
+        var point = mock(ListeningPoint.class);
+        var oldPoint = mock(ListeningPoint.class);
+        when(point.getIPAddress()).thenReturn(WILDCARD);
+        // NIST may expose the route-selected host on UDP and the wildcard on TCP.
+        when(oldPoint.getIPAddress()).thenReturn(LOCAL);
+        when(point.getPort()).thenReturn(19061);
+        when(oldPoint.getPort()).thenReturn(19061);
+        when(next.getListeningPoint("TCP")).thenReturn(point);
+        when(previous.getListeningPoint("UDP")).thenReturn(oldPoint);
+        when(next.getSipStack()).thenReturn(stack);
+        when(previous.getSipStack()).thenReturn(stack);
+        var tx = mock(ClientTransaction.class);
+        var dialog = mock(gov.nist.javax.sip.stack.SIPDialog.class);
+        when(dialog.getSipProvider()).thenReturn(previous);
+        when(tx.getDialog()).thenReturn(dialog);
+        when(next.getNewClientTransaction(request)).thenReturn(tx);
+        when(next.isAutomaticDialogSupportEnabled()).thenReturn(true);
+        assertThat(SipMessageTransmitter.transmitStateful(LOCAL, request)).isSameAs(dialog);
+        var order = inOrder(dialog);
+        order.verify(dialog).setSipProvider(next);
+        order.verify(dialog).sendRequest(tx);
+        verify(tx, never()).sendRequest();
+        var unrelated = bind("192.0.2.20", 19061, "UDP");
+        when(unrelated.getSipStack()).thenReturn(stack);
+        when(unrelated.getListeningPoint("UDP")).thenReturn(oldPoint);
+        when(dialog.getSipProvider()).thenReturn(unrelated);
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+            () -> SipMessageTransmitter.transmitStateful(LOCAL, request));
+        when(dialog.getSipProvider()).thenReturn(previous);
+        when(oldPoint.getPort()).thenReturn(19060);
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+            () -> SipMessageTransmitter.transmitStateful(LOCAL, request));
+        verify(dialog, times(1)).setSipProvider(next);
+        verify(dialog, times(1)).sendRequest(tx);
+    }
+
+    @Test
     void removalDoesNotDropSiblingOrStealResponseVia() throws Exception {
         var server = bind(WILDCARD, 19060, "UDP");
         var client = bind(WILDCARD, 19061, "UDP");

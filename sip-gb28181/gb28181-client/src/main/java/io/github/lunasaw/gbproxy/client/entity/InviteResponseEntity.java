@@ -90,12 +90,33 @@ public class InviteResponseEntity {
      * @return SDP 内容
      */
     public static StringBuffer getAckBody(InviteSessionNameEnum sessionName, String userId, String mediaIp, int localPort, long startTime, long endTime, String ssrc) {
+        return getAckBody(sessionName, userId, mediaIp, localPort, startTime, endTime, ssrc, null);
+    }
+
+    /**
+     * 根据收流方的 TCP setup 协商相反的发流方角色；UDP 不携带 setup。
+     * @param sessionName 会话类型
+     * @param userId 通道编码
+     * @param mediaIp 发流地址
+     * @param localPort 发流端口
+     * @param startTime 起始时间
+     * @param endTime 结束时间
+     * @param ssrc 同步源
+     * @param offeredSetup 对端的 active 或 passive，UDP 使用 null
+     * @return SDP 应答
+     */
+    public static StringBuffer getAckBody(InviteSessionNameEnum sessionName, String userId, String mediaIp,
+        int localPort, long startTime, long endTime, String ssrc, String offeredSetup) {
+        boolean tcp = offeredSetup != null;
+        if (tcp && !"passive".equalsIgnoreCase(offeredSetup) && !"active".equalsIgnoreCase(offeredSetup)) {
+            throw new IllegalArgumentException("Unsupported TCP setup");
+        }
         StringBuffer content = new StringBuffer(200);
         content.append("v=0\r\n");
         content.append("o=").append(userId).append(" 0 0 IN IP4 ").append(mediaIp).append("\r\n");
         content.append("s=").append(sessionName.getType()).append("\r\n");
         content.append("c=IN IP4 ").append(mediaIp).append("\r\n");
-        if (InviteSessionNameEnum.PLAY_BACK.equals(sessionName)) {
+        if (InviteSessionNameEnum.PLAY_BACK.equals(sessionName) || InviteSessionNameEnum.DOWNLOAD.equals(sessionName)) {
             content.append("t=").append(startTime).append(" ").append(endTime).append("\r\n");
         } else {
             content.append("t=0 0\r\n");
@@ -104,7 +125,11 @@ public class InviteResponseEntity {
             // 非严格模式端口不统一, 增加兼容性，修改为一个不为0的端口
             localPort = new Random().nextInt(65535) + 1;
         }
-        content.append("m=video ").append(localPort).append(" RTP/AVP 96\r\n");
+        content.append("m=video ").append(localPort).append(tcp ? " TCP/RTP/AVP 96\r\n" : " RTP/AVP 96\r\n");
+        if (tcp) {
+            content.append("a=setup:").append("passive".equalsIgnoreCase(offeredSetup) ? "active" : "passive").append("\r\n");
+            content.append("a=connection:new\r\n");
+        }
         content.append("a=sendonly\r\n");
         content.append("a=rtpmap:96 PS/90000\r\n");
         content.append("y=").append(ssrc).append("\r\n");

@@ -7,9 +7,7 @@ import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlRootElement;
 
 import io.github.lunasaw.gb28181.common.entity.base.DeviceBase;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
-import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
@@ -17,15 +15,25 @@ import lombok.Setter;
  */
 @Getter
 @Setter
-@AllArgsConstructor
-@NoArgsConstructor
 @XmlRootElement(name = "Response")
 @XmlAccessorType(XmlAccessType.FIELD)
 public class DeviceInfo extends DeviceBase {
 
+    public DeviceInfo() {
+        setCmdType(CmdTypeEnum.DEVICE_INFO.getType());
+    }
 
-    @XmlElement(name = "CmdType")
-    private String cmdType = CmdTypeEnum.DEVICE_INFO.getType();
+    // 保留原全参数构造方法，命令类型仅由 DeviceBase 序列化。
+    public DeviceInfo(String cmdType, String deviceName, String result, String manufacturer, String model,
+                      String firmware, int channel) {
+        setCmdType(cmdType);
+        this.deviceName = deviceName;
+        this.result = result;
+        this.manufacturer = manufacturer;
+        this.model = model;
+        this.firmware = firmware;
+        this.channel = channel;
+    }
 
     @XmlElement(name = "DeviceName")
     private String deviceName;

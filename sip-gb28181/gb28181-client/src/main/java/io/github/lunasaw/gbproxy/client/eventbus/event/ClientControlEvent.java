@@ -23,6 +23,8 @@ public class ClientControlEvent extends ApplicationEvent {
 
     /** 本端设备编码（deviceId）。 */
     private final String userId;
+    /** 发起控制的上级平台 SIP 编码。 */
+    private final String sipId;
     /** 控制命令体，具体类型由 cmdType 决定。 */
     private final DeviceControlBase command;
 
@@ -34,7 +36,19 @@ public class ClientControlEvent extends ApplicationEvent {
      * @param command 控制命令体
      */
     public ClientControlEvent(Object source, String userId, DeviceControlBase command) {
+        this(source, userId, userId, command);
+    }
+
+    /**
+     * 保留原始收发双方，控制监听器按上级路由。
+     * @param source 事件来源
+     * @param userId 本端设备编码
+     * @param sipId 发起控制的上级编码
+     * @param command 控制命令
+     */
+    public ClientControlEvent(Object source, String userId, String sipId, DeviceControlBase command) {
         super(source);
+        this.sipId = sipId;
         this.userId = userId;
         this.command = command;
     }

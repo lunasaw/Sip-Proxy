@@ -24,12 +24,31 @@ public interface ClientDeviceSupplier extends DeviceSupplier {
     FromDevice getClientFromDevice();
 
     /**
+     * 选择向指定 SIP 上级注册时使用的本端身份。单客户端沿用原来的身份。
+     *
+     * @param sipId 请求发起方的 SIP 编码
+     * @return 本端设备，未获准处理时可返回 null
+     */
+    default FromDevice getClientFromDevice(String sipId) {
+        return getClientFromDevice();
+    }
+
+    /**
      * 设置客户端发送方设备信息
      * 用于配置客户端的发送方设备标识
      *
      * @param fromDevice 客户端发送方设备信息
      */
     void setClientFromDevice(FromDevice fromDevice);
+
+    /**
+     * 独立客户端默认接管 BYE。客户端与服务端共用监听器时，通过此方法明确会话归属。
+     * @param event 收到的 BYE
+     * @return 此请求由客户端处理
+     */
+    default boolean acceptsBye(RequestEvent event) {
+        return true;
+    }
 
     /**
      * 判断收到的请求是否发往本端客户端身份。
