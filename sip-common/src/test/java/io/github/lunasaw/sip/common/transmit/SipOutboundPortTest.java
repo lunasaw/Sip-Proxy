@@ -6,6 +6,8 @@ import io.github.lunasaw.sip.common.layer.SipLayer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
 import javax.sip.ClientTransaction;
@@ -16,6 +18,7 @@ import javax.sip.header.UserAgentHeader;
 import javax.sip.header.ViaHeader;
 import javax.sip.message.Request;
 import javax.sip.message.Response;
+import java.util.ConcurrentModificationException;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,9 +53,12 @@ class SipOutboundPortTest {
         SipProviderImpl selected = null;
         for (String type : new String[]{"UDP", "TCP"}) {
             ListeningPoint point = mock(ListeningPoint.class);
+            when(point.getTransport()).thenReturn(type);
             SipProviderImpl provider = mock(SipProviderImpl.class);
             when(stack.createListeningPoint(ip, port, type)).thenReturn(point);
             when(stack.createSipProvider(point)).thenReturn(provider);
+            when(provider.getSipStack()).thenReturn(stack);
+            when(provider.getListeningPoint()).thenReturn(point);
             if (type.equals(transport)) selected = provider;
         }
         layer.addListeningPoint(ip, port, listener, false);
@@ -187,6 +193,44 @@ class SipOutboundPortTest {
 
         layer.clearAllListeningPoints();
 
+        verify(stack).stop();
+    }
+
+    @Test
+    void duplicateBindingDoesNotTransferOwnership() throws Exception {
+        var original = bind(LOCAL, 19060, "UDP");
+        var duplicate = new SipLayer();
+        duplicate.addListeningPoint(LOCAL, 19060, listener, false);
+        duplicate.removeListeningPoint(LOCAL, 19060);
+        duplicate.destroy();
+
+        assertThat(SipLayer.getUdpSipProvider(LOCAL, 19060)).isSameAs(original);
+        assertThat(SipLayer.isShuttingDown()).isFalse();
+        verify(original, never()).removeSipListener(listener);
+        verify(stack, never()).stop();
+    }
+
+    @Test
+    void multipleKeysAndRepeatedCleanupStopTheSameStackOnlyOnce() throws Exception {
+        bind(WILDCARD, 19060, "UDP");
+        bind(LOCAL, 19061, "TCP");
+
+        layer.clearAllListeningPoints();
+        layer.destroy();
+
+        verify(stack).stop();
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = {ConcurrentModificationException.class, NullPointerException.class})
+    void interruptedUdpProcessorShutdownStillUnregistersThePoint(Class<? extends RuntimeException> failure) throws Exception {
+        var provider = bind(LOCAL, 19060, "UDP");
+        var point = provider.getListeningPoint();
+        doThrow(failure).doNothing().when(stack).deleteListeningPoint(point);
+
+        layer.clearAllListeningPoints();
+
+        verify(stack, times(2)).deleteListeningPoint(point);
         verify(stack).stop();
     }
 }
