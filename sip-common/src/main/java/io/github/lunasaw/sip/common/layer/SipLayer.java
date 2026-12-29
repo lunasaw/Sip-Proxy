@@ -288,7 +288,17 @@ public class SipLayer implements InitializingBean {
         monitorIpList.clear();
         monitorIpList.add("0.0.0.0"); // 恢复默认值
 
-        // 清理SipStack实例
+        // 停止 SipStack 释放底层 UDP/TCP socket。仅清空注册表会遗留旧 socket，
+        // 后续上下文重新绑定同一端口时会静默失败并导致 ListeningPoint Not Exist。
+        sipStackMap.values().forEach(stack -> {
+            try {
+                stack.stop();
+            } catch (RuntimeException ex) {
+                log.debug("[SIP SERVER] SIP 协议栈关闭异常: {}", ex.getMessage());
+            }
+        });
+
+        // 清理 SipStack 实例
         sipStackMap.clear();
 
         log.debug("[SIP SERVER] 所有监听点清理完成");
