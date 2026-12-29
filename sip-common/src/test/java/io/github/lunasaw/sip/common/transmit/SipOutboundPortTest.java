@@ -180,4 +180,13 @@ class SipOutboundPortTest {
         SipMessageTransmitter.transmitMessage(LOCAL, translated);
         verify(server).sendRequest(translated);
     }
+
+    @Test
+    void clearingListeningPointsStopsTheUnderlyingSipStack() throws Exception {
+        bind(WILDCARD, 19060, "UDP");
+
+        layer.clearAllListeningPoints();
+
+        verify(stack).stop();
+    }
 }
