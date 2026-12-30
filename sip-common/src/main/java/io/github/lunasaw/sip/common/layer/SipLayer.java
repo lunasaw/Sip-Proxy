@@ -1,5 +1,6 @@
 package io.github.lunasaw.sip.common.layer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -10,6 +11,7 @@ import javax.sip.*;
 
 import com.google.common.collect.Lists;
 import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,8 +41,16 @@ public class SipLayer implements InitializingBean {
     private static final SipProviderRegistry tcpProviders = new SipProviderRegistry();
     private static final SipProviderRegistry udpProviders = new SipProviderRegistry();
 
-    // 记录已创建的监听点，避免重复创建
-    private static final Map<String, Boolean>         listeningPoints   = new ConcurrentHashMap<>();
+    // 多个 Spring 上下文共享发送端。只有实际创建监听点的实例能释放它。
+    @RequiredArgsConstructor
+    private static final class Endpoint {
+        final SipLayer owner;
+        final String ip;
+        final int port;
+        final SipStackImpl stack;
+    }
+
+    private static final Map<String, Endpoint> listeningPoints = new ConcurrentHashMap<>();
 
     // 记录SipStack实例，避免重复创建
     private static final Map<String, SipStackImpl>    sipStackMap       = new ConcurrentHashMap<>();
@@ -131,14 +141,6 @@ public class SipLayer implements InitializingBean {
     }
 
     /**
-     * 标记监听点已创建
-     */
-    private void markListeningPointCreated(String monitorIp, int port) {
-        String key = getListeningPointKey(monitorIp, port);
-        listeningPoints.put(key, true);
-    }
-
-    /**
      * 添加监听点（简化版本）
      */
     public void addListeningPoint(String monitorIp, int port) {
@@ -156,7 +158,14 @@ public class SipLayer implements InitializingBean {
      * 添加监听点（完整版本）
      * 优化：避免重复创建相同IP和端口的监听点
      */
-    public synchronized void addListeningPoint(String monitorIp, int port, SipListener listener, Boolean enableLog) {
+    public void addListeningPoint(String monitorIp, int port, SipListener listener, Boolean enableLog) {
+        // 注册表是静态的，检查、绑定和关闭须跨实例互斥。
+        synchronized (listeningPoints) {
+            bind(monitorIp, port, listener, enableLog);
+        }
+    }
+
+    private void bind(String monitorIp, int port, SipListener listener, Boolean enableLog) {
         // 检查是否已存在相同的监听点
         if (isListeningPointExists(monitorIp, port)) {
             log.info("[SIP SERVER] 监听点 {}:{} 已存在，跳过创建", monitorIp, port);
@@ -167,17 +176,25 @@ public class SipLayer implements InitializingBean {
         if (sipStack == null) {
             return;
         }
+        // RI 每个栈仅允许一个监听器。在创建 socket 前拒绝冲突，避免留下未登记的端口。
+        SipListener current = sipStack.getSipListener();
+        if (current != null && current != listener) {
+            log.warn("[SIP SERVER] {}:{} 所在协议栈已绑定其他监听器", monitorIp, port);
+            return;
+        }
 
         boolean tcpSuccess = createTcpListeningPoint(sipStack, monitorIp, port, listener);
         boolean udpSuccess = createUdpListeningPoint(sipStack, monitorIp, port, listener);
 
         // 只有当TCP或UDP至少有一个成功时，才标记为已创建
         if (tcpSuccess || udpSuccess) {
-            markListeningPointCreated(monitorIp, port);
+            listeningPoints.put(getListeningPointKey(monitorIp, port), new Endpoint(this, monitorIp, port, sipStack));
             isShuttingDown = false;
             if (!monitorIpList.contains(monitorIp)) {
                 monitorIpList.add(monitorIp);
             }
+        } else if (!isStackInUse(sipStack)) {
+            stopStack(sipStack);
         }
     }
 
@@ -199,13 +216,15 @@ public class SipLayer implements InitializingBean {
             SipFactory sipFactory = SipFactory.getInstance();
             sipFactory.setPathName("gov.nist");
             SipStackImpl sipStack = (SipStackImpl)sipFactory.createSipStack(properties);
-            if (sipStack.getNetworkLayer() instanceof SipTcpNetworkLayer) {
-                ((SipTcpNetworkLayer) sipStack.getNetworkLayer()).setObserver(tcpObserver);
+            if (!isStackInUse(sipStack)) {
+                if (sipStack.getNetworkLayer() instanceof SipTcpNetworkLayer) {
+                    ((SipTcpNetworkLayer) sipStack.getNetworkLayer()).setObserver(tcpObserver);
+                }
+                sipStack.setMessageParserFactory(new StringMsgParserFactory());
             }
-            sipStack.setMessageParserFactory(new StringMsgParserFactory());
 
             sipStackMap.put(stackKey, sipStack);
-            log.info("[SIP SERVER] 创建新的SipStack实例: {}", stackKey);
+            log.info("[SIP SERVER] 登记SipStack实例: {}", stackKey);
             return sipStack;
         } catch (PeerUnavailableException e) {
             log.error("[SIP SERVER] SIP服务启动失败，监听地址{}失败,请检查ip是否正确", monitorIp, e);
@@ -257,41 +276,55 @@ public class SipLayer implements InitializingBean {
     }
 
     /**
-     * 清理指定IP和端口的监听点
+     * 清理当前实例创建的指定IP和端口的监听点
      */
-    public synchronized void removeListeningPoint(String monitorIp, int port) {
-        String key = getListeningPointKey(monitorIp, port);
-
-        tcpProviders.remove(monitorIp, port);
-        udpProviders.remove(monitorIp, port);
-        listeningPoints.remove(key);
-        if (!tcpProviders.contains(monitorIp) && !udpProviders.contains(monitorIp)
-            && !"0.0.0.0".equals(monitorIp)) {
-            monitorIpList.remove(monitorIp);
+    public void removeListeningPoint(String monitorIp, int port) {
+        synchronized (listeningPoints) {
+            String key = getListeningPointKey(monitorIp, port);
+            removeOwnedPoint(listeningPoints.get(key));
         }
     }
 
     /**
-     * 清理所有监听点
+     * 清理当前实例创建的所有监听点，保留其他上下文的端口。
      */
-    public synchronized void clearAllListeningPoints() {
-        log.debug("[SIP SERVER] 开始清理所有监听点");
+    public void clearAllListeningPoints() {
+        synchronized (listeningPoints) {
+            for (Endpoint point : new ArrayList<>(listeningPoints.values())) {
+                removeOwnedPoint(point);
+            }
+        }
+    }
 
-        // 设置关闭标志
-        isShuttingDown = true;
+    private void removeOwnedPoint(Endpoint point) {
+        if (point == null || point.owner != this) {
+            return;
+        }
+        listeningPoints.remove(getListeningPointKey(point.ip, point.port));
+        isShuttingDown = listeningPoints.isEmpty();
+        boolean shared = isStackInUse(point.stack);
+        tcpProviders.remove(point.ip, point.port, shared);
+        udpProviders.remove(point.ip, point.port, shared);
+        if (!tcpProviders.contains(point.ip) && !udpProviders.contains(point.ip) && !"0.0.0.0".equals(point.ip)) {
+            monitorIpList.remove(point.ip);
+        }
+        if (!shared) {
+            stopStack(point.stack);
+        }
+    }
 
-        tcpProviders.clear();
-        udpProviders.clear();
+    private static boolean isStackInUse(SipStackImpl stack) {
+        return listeningPoints.values().stream().anyMatch(point -> point.stack == stack);
+    }
 
-        // 清理监听点记录
-        listeningPoints.clear();
-        monitorIpList.clear();
-        monitorIpList.add("0.0.0.0"); // 恢复默认值
-
-        // 清理SipStack实例
-        sipStackMap.clear();
-
-        log.debug("[SIP SERVER] 所有监听点清理完成");
+    private static void stopStack(SipStackImpl stack) {
+        // RI 按 IP 复用同一实例，日志配置不同的多个 key 也可能指向它。
+        sipStackMap.values().removeIf(cached -> cached == stack);
+        try {
+            stack.stop();
+        } catch (RuntimeException ex) {
+            log.warn("[SIP SERVER] SIP 协议栈关闭异常", ex);
+        }
     }
 
     /**
