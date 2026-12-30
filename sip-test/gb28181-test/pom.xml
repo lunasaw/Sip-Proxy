@@ -6,10 +6,10 @@
     <parent>
         <groupId>io.github.lunasaw</groupId>
         <artifactId>sip-test</artifactId>
-        <version>1.8.14</version>
+        <version>1.8.15</version>
     </parent>
 
-    <version>1.8.14</version>
+    <version>1.8.15</version>
     <artifactId>gb28181-test</artifactId>
     <packaging>jar</packaging>
     <name>gb28181-test</name>
