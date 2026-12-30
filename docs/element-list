@@ -48,6 +48,7 @@ io.github.lunasaw.gbproxy.client.transmit.response
 io.github.lunasaw.gbproxy.client.transmit.response.ack
 io.github.lunasaw.gbproxy.client.transmit.response.bye
 io.github.lunasaw.gbproxy.client.transmit.response.cancel
+io.github.lunasaw.gbproxy.client.transmit.response.notify
 io.github.lunasaw.gbproxy.client.transmit.response.register
 io.github.lunasaw.gbproxy.server
 io.github.lunasaw.gbproxy.server.api
